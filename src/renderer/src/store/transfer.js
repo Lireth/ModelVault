@@ -1,5 +1,5 @@
 import { computed, reactive } from 'vue'
-import { state } from './state'
+import { isLibraryBusy, state } from './state'
 import { toast } from './toast'
 import { errorMessage } from '../../../shared/error-text'
 
@@ -84,12 +84,37 @@ export function closeTransfer() {
 }
 
 /**
+ * 传输收尾的收敛重扫（move 模式源 id 已变化 / copy 后目标库待扫描）。
+ * 与切库、重扫等入口共用 isLibraryBusy 判定：任一在途任务持有扫描锁时
+ * scanModels 会被入口守卫直接拒绝；旧实现只枚举三种标志（漏后台校验、
+ * 识别队列、批量操作），被拒后静默返回，列表陈旧且无任何解释（#181）
+ */
+async function convergeAfterTransfer() {
+  if (isLibraryBusy()) {
+    toast(
+      'warn',
+      '传输已完成，但当前有其它任务在运行，请稍后重新扫描以刷新列表',
+    )
+    return
+  }
+  const { scanModels } = await import('./library')
+  await scanModels()
+}
+
+/**
  * 确认传输到目标库：调主进程链路并汇总反馈，成功后整表重扫。
  * @param {string} targetRoot 目标库根目录（浮层选择）
  */
 export async function confirmTransfer(targetRoot) {
   if (!targetRoot || transferState.busy || transferState.ids.length === 0)
     return
+  // 与切库/重扫/重定位同一忙态闸门：扫描、后台校验、导入、批量操作或识别
+  // 队列在途时发起传输，收尾的收敛重扫必被 scanModels 入口守卫拒绝，
+  // move 模式源已删而列表停留在旧快照（#181）
+  if (isLibraryBusy()) {
+    toast('warn', '正在扫描、校验、导入或批量操作中，请稍候')
+    return
+  }
   transferState.busy = true
   // OPT-18：附带取消令牌，浮层取消按钮经 models:cancelOp 中止
   const opId =
@@ -132,15 +157,7 @@ export async function confirmTransfer(targetRoot) {
       )
       transferState.visible = false
       transferState.ids = []
-      if (
-        res.transferred > 0 &&
-        !state.scanning &&
-        !state.partialScanning &&
-        !state.importing
-      ) {
-        const { scanModels } = await import('./library')
-        await scanModels()
-      }
+      if (res.transferred > 0) await convergeAfterTransfer()
       return
     }
     const parts = []
@@ -158,10 +175,7 @@ export async function confirmTransfer(targetRoot) {
     transferState.visible = false
     transferState.ids = []
     // move 模式源 id 已变化、copy 后目标库待扫描：整表重扫收敛
-    if (!state.scanning && !state.partialScanning && !state.importing) {
-      const { scanModels } = await import('./library')
-      await scanModels()
-    }
+    await convergeAfterTransfer()
   } catch (err) {
     toast('error', `跨库传输失败: ${errorMessage(err)}`)
   } finally {

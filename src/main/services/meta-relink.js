@@ -158,7 +158,11 @@ export function isEmptyModelMeta(meta) {
     meta.civitaiUrl ||
     meta.baseModel ||
     meta.favorite === true ||
-    meta.nsfw === true ||
+    // NSFW 三态（#69/#174）：true 与 false 均为用户显式标注，只有 undefined
+    // 是未标注；civitai.info 自动导入只补 undefined（scanner/sidecar.js 的
+    // civitaiImportPatch 要求 nsfw === undefined），故 false 只可能来自用户
+    // 操作——按空条目清理会静默丢弃这条标注
+    meta.nsfw !== undefined ||
     (Number.isFinite(meta.rating) && meta.rating > 0) ||
     (Number.isFinite(meta.lastOpenedAt) && meta.lastOpenedAt > 0) ||
     (Number.isFinite(meta.openCount) && meta.openCount > 0) ||

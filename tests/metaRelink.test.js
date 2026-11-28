@@ -217,7 +217,9 @@ describe('isEmptyModelMeta（失效空条目判定）', () => {
     openCount: 0,
     tags: [],
     favorite: false,
-    nsfw: false,
+    // NSFW 三态（#69）：undefined 才是未标注——false 是用户显式「非 NSFW」
+    // 标注，属必须保留的用户数据（#174）
+    nsfw: undefined,
     rating: 0,
     hash: '',
     noteSource: '',
@@ -252,6 +254,7 @@ describe('isEmptyModelMeta（失效空条目判定）', () => {
     ['openCount', { openCount: 3 }],
     ['favorite', { favorite: true }],
     ['nsfw', { nsfw: true }],
+    ['nsfw 显式 false（用户标注非 NSFW）', { nsfw: false }],
     ['rating', { rating: 3 }],
     ['hash', { hash: 'a'.repeat(64) }],
     ['noteSource', { noteSource: 'sidecar' }],

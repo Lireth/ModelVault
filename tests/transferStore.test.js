@@ -277,21 +277,45 @@ describe('confirmTransfer', () => {
     expect(transferState.busy).toBe(false)
   })
 
-  it('扫描进行中不重复发起重扫', async () => {
+  it('忙态在途时直接拒绝发起，不发 IPC（#181）', async () => {
     state.folder = CUR
     state.scanning = true
     transferState.ids = ['a']
-    api.models.transferToLibrary.mockResolvedValue({
-      transferred: 1,
-      mode: 'copy',
-      failed: [],
-      skipped: [],
+
+    await confirmTransfer(OTHER)
+
+    expect(api.models.transferToLibrary).not.toHaveBeenCalled()
+    expect(api.models.scan).not.toHaveBeenCalled()
+    expect(
+      state.toasts.some((t) => t.type === 'warn' && t.text.includes('请稍候')),
+    ).toBe(true)
+    expect(transferState.busy).toBe(false)
+  })
+
+  it('传输期间新起的后台任务使收尾重扫被跳过，但给出可见提示（#181）', async () => {
+    state.folder = CUR
+    state.settings.modelsFolders = [CUR, OTHER]
+    openTransferToLibrary([`${CUR}\\a.safetensors`])
+    api.models.transferToLibrary.mockImplementation(() => {
+      // 传输在途时用户触发了后台校验：收尾重扫会被 scanModels 入口守卫拒绝，
+      // 旧实现只枚举 scanning/partialScanning/importing 并静默跳过
+      state.backgroundScanning = true
+      return Promise.resolve({
+        transferred: 1,
+        mode: 'move',
+        failed: [],
+        skipped: [],
+      })
     })
 
     await confirmTransfer(OTHER)
 
-    expect(api.models.transferToLibrary).toHaveBeenCalledTimes(1)
     expect(api.models.scan).not.toHaveBeenCalled()
+    expect(
+      state.toasts.some(
+        (t) => t.type === 'warn' && t.text.includes('重新扫描以刷新列表'),
+      ),
+    ).toBe(true)
   })
 
   it('OPT-18：busy 期间 cancelTransfer 经 models:cancelOp 中止在途传输', async () => {

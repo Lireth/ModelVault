@@ -136,6 +136,40 @@ describe('startCivitaiQueue 正常执行', () => {
     expect(state.civitaiQueue.filled).toBe(0)
   })
 
+  it('请求窗口期内用户保存的标注不被响应快照回滚（#183）', async () => {
+    replaceModels([makeModel('a', { civitaiUrl: '' })])
+    api.models.civitaiIdentify.mockImplementation(() =>
+      Promise.resolve().then(() => {
+        // 请求在途（限速 ≥1.2s/个）：用户在详情面板保存了触发词与备注
+        const cur = state.models.findIndex((m) => m.id === 'a')
+        state.models[cur] = {
+          ...state.models[cur],
+          triggerWords: '用户触发词',
+          note: '用户备注',
+        }
+        // 主进程写盘前已重读最新元数据且仅填空缺：本次未补全任何字段，
+        // 响应里的 note/triggerWords 只是请求期快照
+        return {
+          found: true,
+          applied: [],
+          meta: {
+            civitaiUrl: 'u-a',
+            baseModel: '',
+            triggerWords: '',
+            note: '',
+          },
+        }
+      }),
+    )
+    await startAccepted()
+
+    // 仅同步本次真正补全的字段：窗口期内的用户标注必须保留
+    const ma = state.models.find((m) => m.id === 'a')
+    expect(ma.civitaiUrl).toBe('u-a')
+    expect(ma.triggerWords).toBe('用户触发词')
+    expect(ma.note).toBe('用户备注')
+  })
+
   it('未收录（found=false）计入 notFound 且模型不改动', async () => {
     seedModels()
     api.models.civitaiIdentify

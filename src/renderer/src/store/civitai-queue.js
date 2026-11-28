@@ -129,12 +129,20 @@ export async function startCivitaiQueue() {
         const cur = modelIndexOf(id)
         if (cur !== undefined) {
           const prev = /** @type {Record<string, any>} */ (state.models[cur])
+          // 只同步本次识别真正补全的字段（applied）：主进程写盘前已重读最新
+          // 元数据且仅填空缺，响应里的 note/triggerWords 对「未补全」字段只是
+          // 请求期快照——整体覆写会把 ≥1.2s 窗口内用户刚保存的标注回滚（#183）
+          const applied = Array.isArray(res.applied) ? res.applied : []
           state.models[cur] = {
             ...prev,
             civitaiUrl: res.meta.civitaiUrl || '',
             baseModel: prev.baseModel || res.meta.baseModel || '',
-            triggerWords: res.meta.triggerWords || '',
-            note: res.meta.note || '',
+            ...(applied.includes('triggerWords')
+              ? { triggerWords: res.meta.triggerWords || '' }
+              : null),
+            ...(applied.includes('note')
+              ? { note: res.meta.note || '' }
+              : null),
           }
         }
       }

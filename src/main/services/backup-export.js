@@ -171,7 +171,20 @@ export async function buildBackupParts(options = {}) {
       // 封面写入前先统计总字节，超限拒绝。
       // O5：统计并发化（复用下方读取的同一并发度）——数百封面下逐个串行
       // await stat 的统计阶段比 8 路并发的读取阶段还慢，成为备份瓶颈
-      let coverNames = await fs.readdir(coversDir).catch(() => [])
+      // 封面目录读取失败必须显式失败（#155）：静默置空会产出「成功」但封面数
+      // 为 0 的残缺备份——store.json 仍引用全部封面，用户以为封面已备份。
+      // ENOENT 属合法形态（库从未产生过封面），与 store.json 读取同一口径
+      /** @type {string[]} */
+      let coverNames = []
+      if (mode !== 'metadata') {
+        try {
+          coverNames = await fs.readdir(coversDir)
+        } catch (err) {
+          if (errorCode(err) !== 'ENOENT') {
+            return { error: `读取封面目录失败: ${errorMessage(err)}` }
+          }
+        }
+      }
       if (mode === 'selected' && parsedStore?.models) {
         // 只保留选中模型引用的封面文件（文件名即 covers 内的 basename）
         const referenced = new Set()
@@ -183,8 +196,6 @@ export async function buildBackupParts(options = {}) {
           }
         }
         coverNames = coverNames.filter((name) => referenced.has(name))
-      } else if (mode === 'metadata') {
-        coverNames = []
       }
       const stats = await mapLimit(coverNames, COVER_IO_CONCURRENCY, (name) =>
         fs.stat(path.join(coversDir, name)).catch(() => null),

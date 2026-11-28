@@ -210,8 +210,10 @@ export async function statSidecarFacts(id, dirNames = null) {
 export async function importSidecarMeta(model, meta, snapshot = null) {
   const needNote = !meta.note
   const needTxtTriggers = model.type === 'lora' && !meta.triggerWords
-  // civitai.info：触发词（任意类型）或 NSFW 标记可补时尝试读取
-  const needCivitai = !meta.triggerWords || meta.nsfw !== true
+  // civitai.info：触发词（任意类型）或 NSFW 标记可补时尝试读取。
+  // NSFW 判据与 civitaiImportPatch 的写入门槛（nsfw === undefined）对齐：
+  // 显式 false 时补丁恒为空，读取 ≤1MB 的 civitai.info 属纯无效 IO（#173）
+  const needCivitai = !meta.triggerWords || meta.nsfw === undefined
   if (!needNote && !needTxtTriggers && !needCivitai) return meta
   const [text, civitaiInfo] = await Promise.all([
     needNote || needTxtTriggers

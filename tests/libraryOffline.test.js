@@ -108,6 +108,17 @@ describe('LibraryStates 离线分支（F1-offline）', () => {
     expect(wrapper.text()).not.toContain('模型文件夹不可用')
     wrapper.unmount()
   })
+
+  it('有缓存模型时扫描失败不占用全屏错误页（#178）', () => {
+    // 该形态由 App 顶部金色错误条承担（与离线双形态同一互斥口径）：
+    // 缺 models 非空守卫时，一次重扫失败会把有数据的列表整体换成错误页
+    state.folder = 'D:\\lib'
+    state.scanError = '磁盘读取失败'
+    replaceModels([makeModel('D:\\lib\\a.safetensors')])
+    const wrapper = mount(LibraryStates)
+    expect(wrapper.text()).not.toContain('扫描失败')
+    wrapper.unmount()
+  })
 })
 
 describe('App 离线横幅（F1-offline）', () => {
