@@ -572,6 +572,30 @@ describe('OPT-07 局部扫描缓存感知 sidecar/封面变化', () => {
     expect(refreshed.triggerWordsSource).toBe('civitai')
   })
 
+  it('显式「非 NSFW」且触发词已填时不读 civitai.info（#173）', async () => {
+    const abs = path.join(root, 'explicit-safe-lora.safetensors')
+    await fs.writeFile(abs, 'x')
+    await fs.writeFile(
+      path.join(root, 'explicit-safe-lora.civitai.info'),
+      JSON.stringify({ trainedWords: ['from-civitai'], nsfw: true }),
+    )
+    setModelMeta(abs, { triggerWords: '我的触发词', nsfw: false })
+
+    const readSpy = vi.spyOn(fs, 'readFile')
+    const [decorated] = await decorateModels([makeModel(abs, { type: 'lora' })])
+    const civitaiReads = readSpy.mock.calls.filter(
+      ([p]) => typeof p === 'string' && p.endsWith('.civitai.info'),
+    )
+    readSpy.mockRestore()
+
+    // 补丁写入门槛为 nsfw === undefined，显式 false 时结论必然不落盘：
+    // 读取属纯无效 IO（≤1MB/模型），判据必须与 civitaiImportPatch 对齐
+    expect(civitaiReads).toHaveLength(0)
+    // 用户标注一字未动
+    expect(decorated.triggerWords).toBe('我的触发词')
+    expect(decorated.nsfw).toBe(false)
+  })
+
   it('forceRefresh 重新识别新增同名预览图（默认封面变化）', async () => {
     const abs = path.join(root, 'late-preview.safetensors')
     await fs.writeFile(abs, 'x')

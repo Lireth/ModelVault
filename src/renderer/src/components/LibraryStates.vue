@@ -10,7 +10,8 @@ import {
 /**
  * 库视图启动与空态五分支（O-5 自 App.vue 拆出）：
  * 启动加载中（B8）→ 未选择文件夹 → 扫描中 → 离线态（F1-offline）→
- * 扫描失败（B15）→ 空库，与拆分前同一 v-if/v-else-if 链序；
+ * 扫描失败（B15，仅空库；有缓存模型时由 App 顶部错误条承担）→ 空库，
+ * 与拆分前同一 v-if/v-else-if 链序；
  * 链全部未命中（库中有模型）时渲染默认插槽（筛选 chips / 批量栏 /
  * 网格与列表，由 App 提供），保证分支互斥语义与 DOM 顺序完全一致。
  *
@@ -107,8 +108,14 @@ import {
     </div>
   </div>
 
-  <!-- 扫描失败：展示错误详情并提供重试（B15） -->
-  <div v-else-if="state.scanError" class="empty-state">
+  <!-- 扫描失败：展示错误详情并提供重试（B15）。仅空库时占用全屏——有缓存
+       模型可展示时由 App.vue 顶部金色错误条承担（与离线双形态同一互斥口径：
+       全屏分支必须带 models.length === 0，否则一次重扫失败会把整份列表换成
+       错误页，用户反而看不到已有数据） -->
+  <div
+    v-else-if="state.scanError && state.models.length === 0"
+    class="empty-state"
+  >
     <div class="empty-icon" aria-hidden="true">
       <svg
         viewBox="0 0 24 24"
