@@ -10,8 +10,11 @@
 #
 # 注意：标签版本号必须与 package.json 的 version 一致，否则构建提前失败，
 #       因为 electron-builder 产物路径由 package.json 的 version 决定。
-# 手动触发（workflow_dispatch）需输入版本号：完整演练「解析 → 校验 → 打包 →
-#       冒烟 → 归档」流程，但不会创建 GitHub Release（避免基于分支引用误发版）。
+# 手动触发（workflow_dispatch）用于完整演练「解析 → 校验 → 打包 →
+#       冒烟 → 归档」流程，但不会创建 GitHub Release（避免基于分支引用误发版）；
+#       版本号缺省取 package.json 的 version（#209：硬编码默认值必然随版本
+#       迭代漂移——0.1.0 默认值在 0.8.0 时代触发即失败于版本校验步），填写
+#       输入时仍须与 package.json 一致，否则构建提前失败。
 
 name: Release Build
 
@@ -22,9 +25,8 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: '手动构建的版本号，须与 package.json 一致（如 0.2.0）'
-        required: true
-        default: '0.1.0'
+        description: '手动构建的版本号；缺省取 package.json 的 version，填写时须与之一致'
+        required: false
 
 permissions:
   contents: write # 创建 GitHub Release 需要写权限
@@ -79,9 +81,17 @@ jobs:
           REF_NAME: ${{ github.ref_name }}
           INPUT_VERSION: ${{ inputs.version }}
         run: |
-          # 手动触发时 github.ref_name 是分支名而非标签，须改用输入框的版本号
+          # 手动触发时 github.ref_name 是分支名而非标签，须改用输入框的版本号；
+          # 输入缺省时取 package.json 的 version——硬编码默认值必然随版本迭代
+          # 漂移（#209），以 package.json 为单一来源则永不失配
           if ($env:EVENT_NAME -eq "workflow_dispatch") {
-            $tag = "v$($env:INPUT_VERSION)"
+            if ($env:INPUT_VERSION) {
+              $tag = "v$($env:INPUT_VERSION)"
+            } else {
+              $pkgVersion = (Get-Content package.json -Raw | ConvertFrom-Json).version
+              Write-Host "未指定版本号，取 package.json 的 version: $pkgVersion"
+              $tag = "v$pkgVersion"
+            }
           } else {
             $tag = $env:REF_NAME
           }
@@ -303,7 +313,7 @@ jobs:
           构建未成功，请前往 [运行日志]($url) 排查问题。
 
           常见原因：
-          - 版本号与 ``package.json`` 的 ``version`` 不一致（手动触发时为输入框版本号）
+          - 版本号与 ``package.json`` 的 ``version`` 不一致（手动触发填写了输入框时）
           - 单元测试失败
           - electron-builder 打包报错（检查 ``build/`` 目录与图标配置）
           - 发布产物启动冒烟失败（便携版 EXE 未能启动或检查项未通过，见「启动冒烟」步骤日志）
