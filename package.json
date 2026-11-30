@@ -72,6 +72,6 @@
   },
   "allowScripts": {
     "electron-winstaller": true,
-    "electron@45.2.3": true
+    "electron@45.4.1": true
   }
 }

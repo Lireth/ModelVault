@@ -45,6 +45,7 @@ import {
   normalizeLibrarySettings,
   setSettingsSaveDelayForTests,
 } from '../src/main/services/store-settings'
+import { normalizeBootstrapSettings } from '../src/main/services/store-settings-normalize'
 import { LIBRARY_SETTING_KEYS } from '../src/shared/defaults'
 import {
   setSaveRetryDelayForTests,
@@ -2219,5 +2220,29 @@ describe('isRegisteredLibrary（B1 库白名单单一来源）', () => {
     expect(isRegisteredLibrary(root.toUpperCase())).toBe(true)
     expect(isRegisteredLibrary(path.join(root, 'sub'))).toBe(false)
     expect(isRegisteredLibrary(undefined)).toBe(false)
+  })
+})
+
+describe('引导设置路径规范化口径（#165，与 schema 同源）', () => {
+  it('modelsFolder trim：尾随空白不进入持久化值（避免激活库被白名单比对排除）', () => {
+    const res = normalizeBootstrapSettings({ modelsFolder: 'D:\\models ' })
+    expect(res.modelsFolder).toBe('D:\\models')
+  })
+
+  it('库列表长度上限与 schema 同源：1000 字符内保留，超限丢弃', () => {
+    // 'D:\' 为 3 字符：997 个 x 凑满 1000（schema 上限内，旧 500 过滤会误删）
+    const atLimit = `D:\\${'x'.repeat(997)}`
+    const overLimit = `D:\\${'x'.repeat(998)}`
+    const res = normalizeBootstrapSettings({
+      modelsFolder: '',
+      modelsFolders: [atLimit, overLimit, '  ', 42],
+    })
+    expect(res.modelsFolders).toEqual([atLimit])
+  })
+
+  it('超长 modelsFolder 与列表过滤同口径丢弃（untrusted 直改磁盘输入）', () => {
+    const overLimit = `D:\\${'x'.repeat(1000)}`
+    const res = normalizeBootstrapSettings({ modelsFolder: overLimit })
+    expect(res.modelsFolder).toBe('')
   })
 })

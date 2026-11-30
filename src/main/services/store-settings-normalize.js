@@ -3,6 +3,7 @@ import {
   AUTO_WARMUP_CONCURRENCY,
   CARD_SIZE_KEYS,
   HASH_WARMUP_KEYS,
+  MAX_LIBRARY_PATH_LENGTH,
   MAX_SAVED_VIEW_NAME,
   MAX_SAVED_VIEWS,
   MAX_TAG_LEN,
@@ -199,9 +200,15 @@ function normalizeNsfwBlur(raw, fallback) {
  */
 function normalizeModelsFolders(rawFolders, modelsFolder) {
   const primary = typeof modelsFolder === 'string' ? modelsFolder.trim() : ''
+  // 长度上限与 settings:update 的 payload schema 同源（MAX_LIBRARY_PATH_LENGTH，
+  // #165）：此前过滤 500 而 schema 放行 1000，深层库路径保存后从白名单
+  // 静默消失，后续其扫描/局部扫描被 isRegisteredLibrary 拒绝
   const list = Array.isArray(rawFolders)
     ? rawFolders.filter(
-        (f) => typeof f === 'string' && f.trim() && f.length <= 500,
+        (f) =>
+          typeof f === 'string' &&
+          f.trim() &&
+          f.trim().length <= MAX_LIBRARY_PATH_LENGTH,
       )
     : []
   const result = []
@@ -224,7 +231,15 @@ function normalizeModelsFolders(rawFolders, modelsFolder) {
  */
 export function normalizeBootstrapSettings(raw) {
   return {
-    modelsFolder: typeof raw?.modelsFolder === 'string' ? raw.modelsFolder : '',
+    // trim 与长度上限（#165）：settings:update 候选与库列表比对均用 trim
+    // 后值——原样保留时 `"D:\\models "` 可写入，但小写全等匹配失败，
+    // 激活库自身被排除在白名单外；超长输入与 modelsFolders 过滤同口径丢弃
+    modelsFolder:
+      typeof raw?.modelsFolder === 'string' &&
+      raw.modelsFolder.trim() &&
+      raw.modelsFolder.trim().length <= MAX_LIBRARY_PATH_LENGTH
+        ? raw.modelsFolder.trim()
+        : '',
     // 多根目录库列表（E7）：与 modelsFolder 取并集（当前根恒在列，防误删激活库），
     // Windows 大小写不敏感去重，上限 20 个
     modelsFolders: normalizeModelsFolders(

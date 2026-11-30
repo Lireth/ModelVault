@@ -40,10 +40,15 @@ export function cancelTransfer() {
   })
 }
 
-/** 可选目标库：已保存库列表去掉当前库 */
+/** 可选目标库：已保存库列表去掉当前库（大小写不敏感，#191：与
+ * removeRoot/switchRoot 的 toLowerCase 语义一致——modelsFolders 与
+ * res.root 存在大小写漂移时，当前库不得以「其他库」身份出现在目标列表） */
 export const transferTargets = computed(() =>
   /** @type {string[]} */ (state.settings.modelsFolders || []).filter(
-    (f) => typeof f === 'string' && f && f !== state.folder,
+    (f) =>
+      typeof f === 'string' &&
+      f &&
+      f.toLowerCase() !== state.folder.toLowerCase(),
   ),
 )
 

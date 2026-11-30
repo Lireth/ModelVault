@@ -147,3 +147,11 @@ export const MAX_VIEW_TAG_FILTERS = 20
 
 /** 单次导入 Civitai 示例图数量上限（schema、handler 与详情页文案共用） */
 export const MAX_IMPORT_IMAGES = 20
+
+/**
+ * 模型库路径长度上限（#165 单一来源）：settings:update 的 payload schema
+ * 与引导设置规范化（store-settings-normalize）共用同一值——此前 schema
+ * 放行 1000 而规范化过滤 500，深层库路径保存后从白名单静默消失，后续
+ * 扫描/局部扫描被 isRegisteredLibrary 拒绝。
+ */
+export const MAX_LIBRARY_PATH_LENGTH = 1000
