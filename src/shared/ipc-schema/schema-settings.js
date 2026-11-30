@@ -3,6 +3,7 @@
 import { vArr, vBool, vInt, vObj, vStr } from './rules'
 import {
   AUTO_WARMUP_CONCURRENCY,
+  MAX_LIBRARY_PATH_LENGTH,
   MAX_SAVED_VIEWS,
   MAX_WARMUP_CONCURRENCY,
 } from '../app-enums'
@@ -14,8 +15,11 @@ export const SETTINGS_SCHEMAS = {
     max: 40,
     loose: false,
     fields: {
-      modelsFolder: vStr({ max: 1000 }),
-      modelsFolders: vArr({ max: 20, items: vStr({ max: 1000 }) }),
+      modelsFolder: vStr({ max: MAX_LIBRARY_PATH_LENGTH }),
+      modelsFolders: vArr({
+        max: 20,
+        items: vStr({ max: MAX_LIBRARY_PATH_LENGTH }),
+      }),
       autoScan: vBool(),
       excludeDirs: vArr({ max: 100, items: vStr({ max: 100 }) }),
       theme: vStr({ max: 16 }),

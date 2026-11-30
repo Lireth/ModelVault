@@ -59,6 +59,12 @@ describe('transferTargets 与展示名', () => {
     expect(transferTargets.value).toEqual([OTHER, THIRD])
   })
 
+  it('当前库大小写漂移时仍被剔除（#191，与 removeRoot/switchRoot 同语义）', () => {
+    state.folder = 'D:\\lib\\cur'
+    state.settings.modelsFolders = ['D:\\Lib\\CUR', OTHER]
+    expect(transferTargets.value).toEqual([OTHER])
+  })
+
   it('targetDisplayName 取目录名并去除尾部分隔符', () => {
     expect(targetDisplayName('D:\\models\\vault\\')).toBe('vault')
     expect(targetDisplayName('D:/models/vault/')).toBe('vault')

@@ -1,4 +1,4 @@
-﻿import { defineConfig } from 'vitest/config'
+import { defineConfig } from 'vitest/config'
 import vue from '@vitejs/plugin-vue'
 
 // 单元测试配置：
@@ -45,6 +45,9 @@ export default defineConfig({
         'src/main/services/backup.js',
         'src/main/services/hash-warmup.js',
         'src/main/services/civitai.js',
+        // 同类门面（#209：此前注释口径已覆盖但清单漏列）
+        'src/main/utils.js',
+        'src/main/ipc/models/files.js',
         'src/renderer/src/store/appStore.js',
         'src/renderer/src/store/multiselect.js',
         'src/renderer/src/store/filter.js',
