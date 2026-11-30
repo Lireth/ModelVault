@@ -16,7 +16,7 @@ vi.mock('electron', () => ({
   ipcMain: { handle: vi.fn() },
   Menu: { buildFromTemplate: vi.fn() },
   shell: { showItemInFolder: vi.fn() },
-  dialog: { showOpenDialog: vi.fn() },
+  dialog: { showOpenDialog: vi.fn(), showMessageBox: vi.fn() },
   clipboard: { readImage: vi.fn() },
   net: { fetch: vi.fn() },
   nativeImage: { createFromPath: vi.fn() },
@@ -371,6 +371,7 @@ describe('F2 模型导入（复制/移动入台）', () => {
     registerFilesHandlers()
     handler = getRegisteredHandler('models:importModels')
     vi.mocked(dialog.showOpenDialog).mockReset()
+    vi.mocked(dialog.showMessageBox).mockReset()
     vi.mocked(BrowserWindow.fromWebContents).mockReset()
   })
 
@@ -715,6 +716,73 @@ describe('F2 模型导入（复制/移动入台）', () => {
       }),
     ).toEqual({ error: '未选择有效的模型文件' })
     expect(dialog.showOpenDialog).not.toHaveBeenCalled()
+  })
+
+  it('move 拖拽导入：原生确认框列出来源，确认后删除源文件（#198）', async () => {
+    const source = await makeSource('move-drag.safetensors', 'move-data')
+    const target = path.join(root, 'lora')
+    await fs.mkdir(target, { recursive: true })
+    vi.mocked(dialog.showOpenDialog).mockResolvedValueOnce({
+      canceled: false,
+      filePaths: [target],
+    })
+    vi.mocked(dialog.showMessageBox).mockResolvedValueOnce({ response: 0 })
+
+    const res = await handler(makeEvent(), {
+      mode: 'move',
+      paths: [source],
+    })
+
+    // 来源确认框必须出现：删除是破坏性原语，渲染层确认不作数
+    expect(dialog.showMessageBox).toHaveBeenCalledTimes(1)
+    const box = vi.mocked(dialog.showMessageBox).mock.calls[0][1]
+    expect(box.buttons).toEqual(['移动', '取消'])
+    // 默认焦点落在「取消」：误触 Enter 不会触发删除
+    expect(box.defaultId).toBe(1)
+    expect(box.detail).toContain('move-drag.safetensors')
+    expect(res.imported).toBe(1)
+    // move：确认后源文件已删除
+    await expect(fs.access(source)).rejects.toThrow()
+  })
+
+  it('move 拖拽导入：确认框取消时不删源文件也不写目标（#198）', async () => {
+    const source = await makeSource('move-cancel.safetensors', 'keep-me')
+    vi.mocked(dialog.showMessageBox).mockResolvedValueOnce({ response: 1 })
+
+    const res = await handler(makeEvent(), {
+      mode: 'move',
+      paths: [source],
+    })
+
+    expect(res).toEqual({ canceled: true })
+    // 取消即不进入目标选择（来源确认先于目标对话框）
+    expect(dialog.showOpenDialog).not.toHaveBeenCalled()
+    await expect(fs.readFile(source, 'utf-8')).resolves.toBe('keep-me')
+  })
+
+  it('copy 拖拽导入与对话框选源的 move：均不弹来源确认框', async () => {
+    const source = await makeSource('copy-nobox.safetensors')
+    const target = path.join(root, 'lora')
+    await fs.mkdir(target, { recursive: true })
+
+    // copy 经拖拽：不动源文件，维持零打断体验
+    vi.mocked(dialog.showOpenDialog).mockResolvedValueOnce({
+      canceled: false,
+      filePaths: [target],
+    })
+    const res = await handler(makeEvent(), { mode: 'copy', paths: [source] })
+    expect(res.imported).toBe(1)
+    expect(dialog.showMessageBox).not.toHaveBeenCalled()
+
+    // 对话框选源的 move：原生选择框本身就是来源确认，不再二次弹窗
+    const source2 = await makeSource('move-dialog.safetensors')
+    vi.mocked(dialog.showOpenDialog)
+      .mockReset()
+      .mockResolvedValueOnce({ canceled: false, filePaths: [source2] })
+      .mockResolvedValueOnce({ canceled: false, filePaths: [target] })
+    const res2 = await handler(makeEvent(), { mode: 'move' })
+    expect(res2.imported).toBe(1)
+    expect(dialog.showMessageBox).not.toHaveBeenCalled()
   })
 })
 

@@ -17,9 +17,14 @@ vi.mock('electron', () => {
       this.handlers = {}
       this.sent = []
       this.installedScript = null
+      // #203 纵深防御：窗口创建即注册「拒绝新窗口」处理器（记录调用供断言）
+      this.openHandler = null
     }
     on(channel, fn) {
       ;(this.handlers[channel] ||= []).push(fn)
+    }
+    setWindowOpenHandler(fn) {
+      this.openHandler = fn
     }
     send(channel, payload) {
       this.sent.push({ channel, payload })
@@ -352,6 +357,26 @@ it('隐藏窗口创建参数：沙箱化、无 Node 能力、禁用后台节流'
   expect(w.opts.webPreferences.preload).toContain('thumb-preload.js')
   expect(w.webContents.executeJavaScriptCalls || 0).toBe(0)
   // 在途任务不等待结算（20s 真实超时）：afterEach 的 destroy 会拒绝并兜底
+  p.catch(() => {})
+})
+
+it('隐藏窗口注册「拒绝新窗口」处理器（#203 纵深防御）', async () => {
+  const p = renderThumbJpeg(Buffer.from('x'), {
+    thumbWidth: 640,
+    minSourceWidth: 720,
+    quality: 0.82,
+  })
+  await flush()
+  const w = onlyWindow()
+  expect(typeof w.webContents.openHandler).toBe('function')
+  // 任意协议 URL 一律拒绝：本窗口无任何展示外链的交互面
+  expect(w.webContents.openHandler({ url: 'https://evil.example' })).toEqual({
+    action: 'deny',
+  })
+  expect(w.webContents.openHandler({ url: 'file:///C:/x.exe' })).toEqual({
+    action: 'deny',
+  })
+  // 在途任务由 afterEach 的 destroy 拒绝并兜底
   p.catch(() => {})
 })
 

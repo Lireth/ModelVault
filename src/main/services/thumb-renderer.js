@@ -1,7 +1,7 @@
 import path from 'node:path'
 import { app, BrowserWindow } from 'electron'
 import logger from '../logger'
-import { unrefTimeout } from '../utils'
+import { sanitizeLogText, unrefTimeout } from '../utils'
 import { startPerf } from './perf'
 
 /**
@@ -251,6 +251,17 @@ function ensureWindowReady() {
     },
   })
   win = w
+
+  // 纵深防御（#203）：主窗口的「拒绝新窗口」策略同样覆盖本隐藏窗口——
+  // 页面为 about:blank 且不执行页面脚本，正常流不可能触发 window.open；
+  // 若 preload/图片解码链被利用，此处兜底拒绝任意协议 URL 的新窗口创建
+  //（外链拉起白名单不适用于本窗口：它没有任何展示外链的交互面）
+  w.webContents.setWindowOpenHandler(({ url }) => {
+    logger.warn(
+      `缩略图渲染窗口请求打开新窗口（已拒绝）: ${sanitizeLogText(String(url).slice(0, 200))}`,
+    )
+    return { action: 'deny' }
+  })
 
   // 渲染进程崩溃（GPU 异常等）：拒绝在途任务并销毁窗口，下次重建
   w.webContents.on('render-process-gone', () => {

@@ -28,7 +28,7 @@ import {
   wrapHandler,
   checkExistingDirectory,
 } from '../../handler'
-import { samePathIgnoreCase } from '../../../utils'
+import { samePathIgnoreCase, sanitizeLogText } from '../../../utils'
 import { normalizePartialScanDirs } from '../../../../shared/scan-dirs'
 import { queueLibraryIndexUpdate } from '../../../services/library-index'
 import { slimModelsForList, logPayloadSize } from '../list-payload'
@@ -79,7 +79,9 @@ export function registerPartialScanHandler() {
 
           // 与全量扫描一致的目录前置校验（白名单 + 存在性）
           if (!isRegisteredLibrary(root)) {
-            logger.warn(`拒绝局部扫描模型库列表之外的目录: ${root}`)
+            logger.warn(
+              `拒绝局部扫描模型库列表之外的目录: ${sanitizeLogText(root)}`,
+            )
             return { error: '该目录不在模型库列表中' }
           }
           const dirInvalid = await checkExistingDirectory(
@@ -96,7 +98,7 @@ export function registerPartialScanHandler() {
           const currentRoot = getCurrentRoot()
           if (currentRoot && !samePathIgnoreCase(root, currentRoot)) {
             logger.warn(
-              `拒绝针对非当前根的局部扫描: ${root}（当前 ${currentRoot}）`,
+              `拒绝针对非当前根的局部扫描: ${sanitizeLogText(root)}（当前 ${currentRoot}）`,
             )
             return { error: '模型库已切换，请稍后重试' }
           }

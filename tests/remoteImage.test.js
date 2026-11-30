@@ -42,6 +42,7 @@ import {
   setCivimgBodyIdleTimeoutForTests,
   setCivimgCacheWriteTimeoutForTests,
   setCivimgFailTtlForTests,
+  setCivimgWaitQueueMaxForTests,
 } from '../src/main/protocol/remote-image'
 import { registerImageScheme } from '../src/main/protocol'
 import { setDataRoot, updateSettings } from '../src/main/services/store'
@@ -83,6 +84,7 @@ afterEach(() => {
   setCivimgFailTtlForTests(60000)
   setCivimgBodyIdleTimeoutForTests(30000)
   setCivimgCacheWriteTimeoutForTests(30000)
+  setCivimgWaitQueueMaxForTests()
 })
 
 describe('registerImageScheme 特权注册', () => {
@@ -323,6 +325,61 @@ describe('civimg 并发与去重（OPT-05）', () => {
     expect(results.every((r) => r.status === 200)).toBe(true)
     expect(net.fetch).toHaveBeenCalledTimes(12)
   })
+
+  it('等待队列超上限快速失败 502，挂起请求不再无界累积（#202）', async () => {
+    setCivimgWaitQueueMaxForTests(2)
+    /** @type {Array<() => void>} 逐个放行挂起的上游 fetch */
+    const releases = []
+    vi.mocked(net.fetch).mockImplementation(
+      () =>
+        new Promise((resolve) =>
+          releases.push(() =>
+            resolve(
+              new Response('img-bytes', {
+                status: 200,
+                headers: { 'Content-Type': 'image/jpeg' },
+              }),
+            ),
+          ),
+        ),
+    )
+    const url = (i) => `https://image.civitai.com/qcap/${i}.jpeg`
+    // 占满 6 个并发槽（fetch 挂起直至手动放行）
+    const inflight = Array.from({ length: 6 }, (_, i) =>
+      civHandler(makeCivRequest(url(i))),
+    )
+    while (releases.length < 6) {
+      await new Promise((r) => setTimeout(r, 5))
+    }
+    // 2 个进入等待队列（恰好到达上限）
+    const queued = [
+      civHandler(makeCivRequest(url(100))),
+      civHandler(makeCivRequest(url(101))),
+    ]
+    await new Promise((r) => setTimeout(r, 50))
+    // 第 9 个请求：队列已满，快速失败且不发起任何网络回源
+    const overflowStart = Date.now()
+    const overflow = await civHandler(makeCivRequest(url(200)))
+    expect(Date.now() - overflowStart).toBeLessThan(1000)
+    expect(overflow.status).toBe(502)
+    expect(net.fetch).toHaveBeenCalledTimes(6)
+
+    // 放行在途回源：既有排队者按 FIFO 继续完成（快速失败不殃及排队者）。
+    // 排队请求的 fetch 尚未发出——先换成即时响应的 mock 再放行，否则
+    // 排队者再次挂起无人放行
+    vi.mocked(net.fetch).mockImplementation(
+      async () =>
+        new Response('img-bytes', {
+          status: 200,
+          headers: { 'Content-Type': 'image/jpeg' },
+        }),
+    )
+    for (const release of releases.splice(0)) release()
+    const settled = await Promise.all(queued)
+    expect(settled.every((r) => r.status === 200)).toBe(true)
+    await Promise.all(inflight)
+    expect(net.fetch).toHaveBeenCalledTimes(8)
+  })
 })
 
 describe('civimg 视频流式代理（FN-02）', () => {
@@ -405,18 +462,30 @@ describe('civimg 视频流式代理（FN-02）', () => {
     await civHandler(huge)
     expect(vi.mocked(net.fetch).mock.calls[1][1].headers.Range).toBeUndefined()
 
-    // 合法闭区间 / 开区间 → 原样透传
+    // 两侧全空（bytes=-）→ 非法 Range，不透传（#201）
+    const empty = makeCivRequest(target)
+    empty.headers = new Headers({ range: 'bytes=-' })
+    await civHandler(empty)
+    expect(vi.mocked(net.fetch).mock.calls[2][1].headers.Range).toBeUndefined()
+
+    // 合法闭区间 / 开区间 / 后缀区间 → 原样透传
     const closed = makeCivRequest(target)
     closed.headers = new Headers({ range: 'bytes=100-200' })
     await civHandler(closed)
-    expect(vi.mocked(net.fetch).mock.calls[2][1].headers.Range).toBe(
+    expect(vi.mocked(net.fetch).mock.calls[3][1].headers.Range).toBe(
       'bytes=100-200',
     )
     const open = makeCivRequest(target)
     open.headers = new Headers({ range: 'bytes=10-' })
     await civHandler(open)
-    expect(vi.mocked(net.fetch).mock.calls[3][1].headers.Range).toBe(
+    expect(vi.mocked(net.fetch).mock.calls[4][1].headers.Range).toBe(
       'bytes=10-',
+    )
+    const suffix = makeCivRequest(target)
+    suffix.headers = new Headers({ range: 'bytes=-500' })
+    await civHandler(suffix)
+    expect(vi.mocked(net.fetch).mock.calls[5][1].headers.Range).toBe(
+      'bytes=-500',
     )
   })
 

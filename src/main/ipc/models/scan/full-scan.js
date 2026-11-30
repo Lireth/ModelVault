@@ -39,7 +39,7 @@ import {
   wrapHandler,
   checkExistingDirectory,
 } from '../../handler'
-import { samePathIgnoreCase } from '../../../utils'
+import { samePathIgnoreCase, sanitizeLogText } from '../../../utils'
 import {
   readLibraryIndex,
   writeLibraryIndex,
@@ -106,7 +106,9 @@ export function registerFullScanHandler() {
           // 都能经 ensureRootStore 落 .modelvault，构成渲染可控的任意目录写入
           // 原语。新增库只能走 models:chooseFolder（用户对话框确认）
           if (!isRegisteredLibrary(root)) {
-            logger.warn(`拒绝扫描模型库列表之外的目录: ${root}`)
+            logger.warn(
+              `拒绝扫描模型库列表之外的目录: ${sanitizeLogText(root)}`,
+            )
             return { error: '该目录不在模型库列表中' }
           }
 
