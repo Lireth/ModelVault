@@ -225,7 +225,7 @@ describe('文件操作编排（F10/F11）', () => {
     expect(state.toasts.some((t) => t.text.includes('路径越界'))).toBe(true)
   })
 
-  it('toggleDisabledModel 成功提示并重扫；扫描进行中不重扫', async () => {
+  it('toggleDisabledModel 成功提示并重扫；扫描在途时拒绝发起（#180）', async () => {
     api.models.toggleDisabled.mockResolvedValue({
       path: 'D:\\models\\a.safetensors.disabled',
     })
@@ -234,10 +234,16 @@ describe('文件操作编排（F10/F11）', () => {
     expect(state.toasts.some((t) => t.text.includes('已禁用'))).toBe(true)
     expect(api.models.scan).toHaveBeenCalledTimes(1)
 
+    // 旧契约「扫描中仍执行、仅跳过重扫」存在快照竞态（校验完成会以枚举
+    // 快照复活旧 id，操作后的刷新被局部扫描入口静默丢弃）：#180 起在途
+    // 即拒绝，与删除/移动同一守卫
     state.scanning = true
     api.models.scan.mockClear()
-    expect(await toggleDisabledModel('a', false)).toBe(true)
+    api.models.toggleDisabled.mockClear()
+    expect(await toggleDisabledModel('a', false)).toBe(false)
+    expect(api.models.toggleDisabled).not.toHaveBeenCalled()
     expect(api.models.scan).not.toHaveBeenCalled()
+    state.scanning = false
   })
 
   it('moveModelTo：取消静默返回、成功提示并重扫、错误提示', async () => {
@@ -303,5 +309,29 @@ describe('文件操作编排（F10/F11）', () => {
     expect(await deleteModel('m2')).toBe(true)
     expect(state.selectedId).toBeNull()
     expect(state.detailDirty).toBe(false)
+  })
+
+  it('扫描类任一在途标志下删除/禁用/移动均拒绝发起（#180）', async () => {
+    api.models.deleteModel.mockResolvedValue({ ok: true })
+    api.models.toggleDisabled.mockResolvedValue({ path: 'x.disabled' })
+    api.models.moveModelTo.mockResolvedValue({ path: 'D:\\models\\b' })
+    replaceModels([makeModel('a')])
+
+    for (const flag of ['scanning', 'partialScanning', 'backgroundScanning']) {
+      state[flag] = true
+      expect(await deleteModel('a')).toBe(false)
+      expect(await toggleDisabledModel('a', true)).toBe(false)
+      expect(await moveModelTo('a')).toBe(false)
+      expect(api.models.deleteModel).not.toHaveBeenCalled()
+      expect(api.models.toggleDisabled).not.toHaveBeenCalled()
+      expect(api.models.moveModelTo).not.toHaveBeenCalled()
+      expect(
+        state.toasts.some(
+          (t) => t.type === 'warn' && t.text.includes('请稍候'),
+        ),
+      ).toBe(true)
+      state[flag] = false
+      state.toasts.length = 0
+    }
   })
 })

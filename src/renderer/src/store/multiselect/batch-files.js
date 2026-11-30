@@ -17,6 +17,23 @@ import { reportBatchFailures, clearBatchFailures } from './batch-failures'
 let organizeOpId = null
 
 /**
+ * 批量任务代际（#177）：一键整理/批量禁用按既有约定「先释放 busy 再触发
+ * 收敛扫描」（局部扫描的全量回退不应被批量互斥拦截）。释放后到收尾前是
+ * 踩踏窗口——用户可发起新批量任务 B（busy 置回 true、cancelRequested
+ * 可能已按 Esc 置位、organizeOpId 已换新），旧任务 A 的 finally 若无条件
+ * 复位，会解禁 B 的互斥、吞掉 B 的取消令牌、清空 B 的 opId。
+ * 置位 busy 必须经 acquireBatchBusy 推后代际：任何新批量任务（含不提前
+ * 释放的触发词/删除）都会令在途旧任务的代际失配，其收尾即被门控跳过。
+ */
+let batchGeneration = 0
+
+/** 置位批量互斥并取得本任务代际（所有批量任务入口统一走此函数） */
+function acquireBatchBusy() {
+  state.multiSelect.busy = true
+  return ++batchGeneration
+}
+
+/**
  * 请求取消在途的一键整理（Esc 批量取消路径调用）：主进程在条目间隙收尾，
  * 已完成的移动保留（元数据键已即时迁移，状态一致）。
  */
@@ -57,7 +74,7 @@ export async function batchOrganizeByTags() {
   ) {
     return
   }
-  state.multiSelect.busy = true
+  const generation = acquireBatchBusy()
   // B20/F3：新批次开始即清空上一批次的失败明细（结果整体替换，不叠加）
   clearBatchFailures()
   // OPT-18：附带取消令牌，Esc 批量取消路径经 models:cancelOp 中止主进程循环
@@ -115,9 +132,13 @@ export async function batchOrganizeByTags() {
       )
     else toast('info', `未移动任何模型：${parts.join('，') || '无需移动'}`)
   } finally {
-    organizeOpId = null
-    state.multiSelect.busy = false
-    state.multiSelect.cancelRequested = false
+    // 代际门控（#177）：释放窗口内有新批量任务启动（代际已被推后）时，
+    // busy/cancelRequested/organizeOpId 已归属新任务，旧收尾不得复位
+    if (generation === batchGeneration) {
+      organizeOpId = null
+      state.multiSelect.busy = false
+      state.multiSelect.cancelRequested = false
+    }
   }
 }
 
@@ -147,7 +168,7 @@ export async function batchApplyTriggers() {
     toast('info', '选中模型均已有触发词或无自动解析候选')
     return
   }
-  state.multiSelect.busy = true
+  const generation = acquireBatchBusy()
   clearBatchFailures()
   try {
     const results = await mapWithConcurrency(
@@ -188,8 +209,12 @@ export async function batchApplyTriggers() {
     else
       toast('warn', `触发词填入完成：成功 ${ok} 个，失败 ${fail} 个${suffix}`)
   } finally {
-    state.multiSelect.busy = false
-    state.multiSelect.cancelRequested = false
+    // 本链路不提前释放 busy（无收敛扫描窗口），门控为纯防御：仅当更新的
+    // 批量任务已接管时跳过复位（#177 统一代际约定）
+    if (generation === batchGeneration) {
+      state.multiSelect.busy = false
+      state.multiSelect.cancelRequested = false
+    }
   }
 }
 
@@ -202,7 +227,7 @@ export async function batchApplyTriggers() {
 export async function batchToggleDisabled(disabled) {
   const ids = [...state.multiSelect.ids]
   if (ids.length === 0 || state.multiSelect.busy) return
-  state.multiSelect.busy = true
+  const generation = acquireBatchBusy()
   clearBatchFailures()
   let ok = 0
   // B20/F3：逐项失败保留真实原因（串行循环逐个收集）
@@ -248,8 +273,11 @@ export async function batchToggleDisabled(disabled) {
     if (fail === 0) toast('success', `已${label} ${ok} 个模型`)
     else toast('warn', `${label}完成：成功 ${ok} 个，失败 ${fail} 个`)
   } finally {
-    state.multiSelect.busy = false
-    state.multiSelect.cancelRequested = false
+    // 代际门控（#177）：与一键整理同一踩踏窗口（先释放 busy 再收敛扫描）
+    if (generation === batchGeneration) {
+      state.multiSelect.busy = false
+      state.multiSelect.cancelRequested = false
+    }
   }
 }
 
@@ -261,7 +289,7 @@ export async function batchToggleDisabled(disabled) {
 export async function batchDeleteModels() {
   const ids = [...state.multiSelect.ids]
   if (ids.length === 0 || state.multiSelect.busy) return
-  state.multiSelect.busy = true
+  const batchDeleteGeneration = acquireBatchBusy()
   clearBatchFailures()
   try {
     if (
@@ -312,7 +340,10 @@ export async function batchDeleteModels() {
       toast('success', `已将 ${ok} 个模型移入回收站，可在系统回收站恢复`)
     else toast('warn', `删除完成：成功 ${ok} 个，失败 ${fail} 个`)
   } finally {
-    state.multiSelect.busy = false
-    state.multiSelect.cancelRequested = false
+    // 与触发词批量同一纯防御门控（不提前释放 busy，正常路径恒匹配）
+    if (batchDeleteGeneration === batchGeneration) {
+      state.multiSelect.busy = false
+      state.multiSelect.cancelRequested = false
+    }
   }
 }

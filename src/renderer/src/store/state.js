@@ -461,6 +461,18 @@ export function isLibraryBusy() {
 }
 
 /**
+ * 扫描类任务是否在途（全量 / 增量 / 后台校验）（#180）：
+ * 文件级操作（删除/禁用/移动）的忙守卫——后台校验完成时会用枚举快照整体
+ * 替换列表，交错的文件操作会被旧快照复活或让刷新被入口丢弃。不含
+ * multiSelect/civitaiQueue：批量删除内部复用 deleteModel（持有 busy 自身），
+ * 识别队列对陈旧目标自带跳过，均不构成快照竞态。
+ * @returns {boolean}
+ */
+export function isScanBusy() {
+  return state.scanning || state.partialScanning || state.backgroundScanning
+}
+
+/**
  * 整体替换模型列表（models 数组级更新的唯一入口）：
  * 传入数组包一层 shallowReactive 后整体赋值——数组代理负责拦截索引读写
  * 与遍历（元素级 `state.models[i] = {...}` 因此可触发更新），元素对象保持
