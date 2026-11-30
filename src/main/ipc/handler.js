@@ -5,7 +5,7 @@ import { startPerf } from '../services/perf'
 import { getCurrentRoot, isInRoot } from '../services/store'
 import { validateIpcPayload } from '../../shared/ipc-schema'
 import { IPC_ERROR, classifyException } from '../../shared/error-codes'
-import { isPathRealWithin, resolveRealPath } from '../utils'
+import { isPathRealWithin, resolveRealPath, sanitizeLogText } from '../utils'
 import { isThumbRendererContents } from '../services/thumb-renderer'
 import {
   maintenanceBusyMessage,
@@ -165,8 +165,10 @@ export function wrapHandler(channel, handler, opts = {}) {
       const schemaError = validateIpcPayload(channel, payload)
       if (schemaError) {
         done('入参校验失败')
+        // 拒绝文案可含渲染层可控的未知字段名（schema rules 拼入前 5 个），
+        // 写日志前净化换行/控制字符，防伪造 [INFO] 行（#200，与协议层同一净化）
         logger.warn(
-          `IPC ${channel} 入参校验失败 [${IPC_ERROR.VALIDATION}]: ${schemaError}`,
+          `IPC ${channel} 入参校验失败 [${IPC_ERROR.VALIDATION}]: ${sanitizeLogText(schemaError)}`,
         )
         return { error: schemaError }
       }

@@ -119,6 +119,7 @@ import {
 } from '../src/main/services/store'
 import { ensureRootStore } from '../src/main/ipc/models/store'
 import { metaState } from '../src/main/services/store-meta-state'
+import logger from '../src/main/logger'
 import { getRegisteredHandler, makeEvent } from './helpers/modelsIpc'
 
 describe('sidecarFilesFor', () => {
@@ -652,6 +653,23 @@ describe('models:openLibrary 秒切库（F1）', () => {
         })
       ).error,
     ).toContain('模型文件夹不存在')
+  })
+
+  it('拒绝文案中的未登记目录写入日志前净化换行（#200 日志注入残余面）', async () => {
+    writeSettings({})
+    await loadSettings()
+    // 渲染层可控的 folder 携带真实换行：可伪造 [INFO] 日志行
+    const hostile = `${os.tmpdir()}\n[INFO] 伪造日志行`
+    const warnSpy = vi.spyOn(logger, 'warn')
+    const res = await getRegisteredHandler('models:openLibrary')(makeEvent(), {
+      folder: hostile,
+    })
+    expect(res.error).toBe('该目录不在模型库列表中')
+    expect(warnSpy).toHaveBeenCalledTimes(1)
+    // 日志按行落盘且不做转义：warn 文案必须已是单行（换行被转义为 \n 字面量）
+    expect(warnSpy.mock.calls[0][0]).not.toMatch(/\r|\n/)
+    expect(warnSpy.mock.calls[0][0]).toContain('\\n[INFO]')
+    warnSpy.mockRestore()
   })
 
   it('目标库不存在时返回 folderMissing 标志（F1-offline：渲染层据此进入离线态）', async () => {

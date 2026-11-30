@@ -5,7 +5,11 @@
  */
 
 import logger from '../../logger'
-import { cancelResponseBody, readResponseBytesLimited } from '../../utils'
+import {
+  cancelResponseBody,
+  readResponseBytesLimited,
+  sanitizeLogText,
+} from '../../utils'
 import { fetchWithValidatedRedirects } from '../net-fetch'
 import { errorMessage, errorName } from '../../../shared/error-text'
 import { isAllowedCivitaiImageUrl, RANGE_HEADER_RE } from './hosts'
@@ -105,7 +109,7 @@ export async function fetchCivitaiVideo(url, range = '') {
       headers.Range = value
     } else {
       logger.warn(
-        `已丢弃非法 Range 请求头（按无 Range 回源）: ${value.slice(0, 60)}`,
+        `已丢弃非法 Range 请求头（按无 Range 回源）: ${sanitizeLogText(value.slice(0, 60))}`,
       )
     }
   }

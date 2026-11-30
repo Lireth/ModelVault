@@ -53,5 +53,7 @@ export function isAllowedCivitaiImageUrl(url) {
 /**
  * 合法 Range 头格式（单区间、字节数 ≤16 位）：
  * 渲染进程可控入参的透传白名单，覆盖开区间（bytes=10-）与后缀区间（bytes=-500）。
+ * 两侧至少一侧非空（#201）：`bytes=-` 两侧全空是非法 Range——透传上游属
+ * 协议垃圾注入，按非法值丢弃（media.js 按无 Range 回源，播放不受影响）。
  */
-export const RANGE_HEADER_RE = /^bytes=\d{0,16}-\d{0,16}$/
+export const RANGE_HEADER_RE = /^bytes=(?:\d{1,16}-\d{0,16}|\d{0,16}-\d{1,16})$/

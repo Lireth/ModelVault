@@ -12,6 +12,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { BrowserWindow, dialog, nativeImage } from 'electron'
 import { fakeUserData } from './setup'
+import logger from '../src/main/logger'
 import {
   getRegisteredHandler,
   makeEvent,
@@ -1134,6 +1135,21 @@ describe('settings:update', () => {
     expect(res.error).toContain('模型文件夹不存在或不是目录')
     const { modelsFolder } = await loadSettingsFlushed()
     expect(modelsFolder).toBe('')
+  })
+
+  it('schema 未知字段名写入日志前净化换行（#200 日志注入残余面）', async () => {
+    const update = getRegisteredHandler('settings:update')
+    // settings:update 是 strict（loose:false）契约：未知字段名（渲染层可控）
+    // 进拒绝文案并写日志。字段名携带真实换行时，warn 必须已是单行
+    const warnSpy = vi.spyOn(logger, 'warn')
+    const res = await update(makeEvent(), {
+      'evil\n[INFO] 伪造日志行': 1,
+    })
+    expect(res.error).toContain('包含未知字段')
+    expect(warnSpy).toHaveBeenCalledTimes(1)
+    expect(warnSpy.mock.calls[0][0]).not.toMatch(/\r|\n/)
+    expect(warnSpy.mock.calls[0][0]).toContain('\\n[INFO] 伪造日志行')
+    warnSpy.mockRestore()
   })
 
   it('已登记模型库可被设置为激活根', async () => {

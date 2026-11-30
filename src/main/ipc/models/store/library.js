@@ -7,7 +7,7 @@
 
 import { BrowserWindow, dialog } from 'electron'
 import logger from '../../../logger'
-import { samePathIgnoreCase } from '../../../utils'
+import { samePathIgnoreCase, sanitizeLogText } from '../../../utils'
 import {
   getCurrentRoot,
   getSettings,
@@ -49,7 +49,7 @@ export function registerLibraryHandlers() {
       const root = typeof folder === 'string' ? folder.trim() : ''
       if (!root) return { error: '缺少模型文件夹' }
       if (!isRegisteredLibrary(root)) {
-        logger.warn(`拒绝打开模型库列表之外的目录: ${root}`)
+        logger.warn(`拒绝打开模型库列表之外的目录: ${sanitizeLogText(root)}`)
         return { error: '该目录不在模型库列表中' }
       }
       const dirInvalid = await checkExistingDirectory(

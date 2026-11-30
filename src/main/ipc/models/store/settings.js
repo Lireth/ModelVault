@@ -3,6 +3,7 @@
  */
 
 import logger from '../../../logger'
+import { sanitizeLogText } from '../../../utils'
 import { getSettings, updateSettings } from '../../../services/store'
 import { setHashWarmupConcurrency } from '../../../services/hash-warmup'
 import { syncWatcher } from '../../../services/watcher'
@@ -48,10 +49,12 @@ export function registerSettingsHandlers() {
           `模型文件夹不存在或不是目录: ${folder}`,
         )
         if (dirInvalid) {
-          logger.warn(`拒绝设置不存在的模型目录: ${folder}`)
+          logger.warn(`拒绝设置不存在的模型目录: ${sanitizeLogText(folder)}`)
           return { error: dirInvalid }
         }
-        logger.warn(`拒绝经 settings:update 新增模型库根目录: ${folder}`)
+        logger.warn(
+          `拒绝经 settings:update 新增模型库根目录: ${sanitizeLogText(folder)}`,
+        )
         return {
           error: '该目录不在模型库列表中，新增模型库请通过「更改文件夹」选择',
         }

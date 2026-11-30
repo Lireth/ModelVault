@@ -260,6 +260,11 @@ async function getTargetFreeBytes(targetDir) {
 
 /**
  * 选择导入来源：显式拖拽路径优先，否则打开原生多选对话框。
+ * paths 直通不经原生选择框（F-4 拖拽导入的既有通道）；move 模式下搬运
+ * 成功后会删除源文件（unlinkMovedSource）——被入侵的渲染进程可借该通道
+ * 把库外任意模型扩展名文件搬入库并从原位删除（#198）。删除是破坏性原语，
+ * 来源清单必须经原生对话框由用户确认，渲染层确认不作数；copy 不动源
+ * 文件，维持拖拽零打断体验。
  * @param {{mode: 'copy'|'move', win: any, paths?: string[]}} options
  * @returns {Promise<{sourcePaths: string[], canceled?: undefined, error?: undefined} | {canceled: true, sourcePaths?: undefined, error?: undefined} | {error: string, sourcePaths?: undefined, canceled?: undefined}>}
  *   三属性互斥：成功仅 sourcePaths，取消仅 canceled，失败仅 error
@@ -267,6 +272,24 @@ async function getTargetFreeBytes(targetDir) {
 async function pickImportSources({ mode, win, paths }) {
   if (Array.isArray(paths)) {
     if (paths.length === 0) return { error: '未选择模型文件' }
+    if (mode === 'move') {
+      // 清单展示截断到前 8 个（超长 detail 在原生对话框上不可读）；
+      // 文件名而非全路径——确认对象是「哪些文件」，完整路径仅入日志（净化）
+      const listed = paths.slice(0, 8).map((p) => `· ${path.basename(p)}`)
+      if (paths.length > 8) listed.push(`· …等共 ${paths.length} 个文件`)
+      const { response } = await dialog.showMessageBox(win, {
+        type: 'warning',
+        title: '确认移动导入',
+        message: `将把 ${paths.length} 个文件移动入台，原位置文件将被删除：`,
+        detail: listed.join('\n'),
+        buttons: ['移动', '取消'],
+        // 默认焦点落在「取消」：误触 Enter 不会触发删除
+        defaultId: 1,
+        cancelId: 1,
+        noLink: true,
+      })
+      if (response !== 0) return { canceled: true }
+    }
     return { sourcePaths: paths }
   }
   const picked = await dialog.showOpenDialog(win, {

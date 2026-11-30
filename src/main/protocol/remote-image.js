@@ -47,17 +47,39 @@ export const CIV_SCHEME = 'civimg'
 
 /** civimg 回源并发上限（OPT-05） */
 const CIVIMG_MAX_CONCURRENT = 6
+/**
+ * FIFO 等待队列容量上限（#202）：与 activeOps（64）/负缓存（2048）同款
+ * 自保兜底——被入侵渲染进程批量提交 civimg URL 时，挂起的协议请求不再
+ * 无界累积。超限请求快速失败（调用方按 502 语义返回），且不记负缓存：
+ * 容量不足非上游故障，记入会把静默期内的正常重试一并抑制。
+ */
+const CIVIMG_WAIT_QUEUE_MAX = 256
 /** 在途并发计数与 FIFO 等待队列 */
 let civimgActive = 0
 /** @type {Array<() => void>} FIFO 等待队列（每项为获槽执行函数） */
 const civimgWaitQueue = []
 
+/** 队列容量上限（测试可注入小值验证快速失败路径） */
+let civimgWaitQueueMax = CIVIMG_WAIT_QUEUE_MAX
+
+/**
+ * 注入 civimg 等待队列容量上限（仅供单元测试使用；生产代码严禁调用）。
+ * 与同文件其余注入器同一约定：入参不合法（含缺省 undefined）时恢复默认。
+ * @param {number} max 上限（毫秒语义无关，仅正整数有效）
+ */
+export function setCivimgWaitQueueMaxForTests(max) {
+  civimgWaitQueueMax =
+    Number.isInteger(max) && max > 0 ? max : CIVIMG_WAIT_QUEUE_MAX
+}
+
 /**
  * 获取一个 civimg 回源槽位（FIFO 公平排队）。
  * @returns {Promise<() => void>} 释放函数（重复调用安全）
+ * @throws {Error} 等待队列已达上限时拒绝（不占用任何槽位，调用方按上游
+ *   错误语义返回 502；与网络层失败同一处理路径）
  */
 function acquireCivimgSlot() {
-  return new Promise((resolve) => {
+  return new Promise((resolve, reject) => {
     const run = () => {
       civimgActive += 1
       let released = false
@@ -69,6 +91,8 @@ function acquireCivimgSlot() {
       })
     }
     if (civimgActive < CIVIMG_MAX_CONCURRENT) run()
+    else if (civimgWaitQueue.length >= civimgWaitQueueMax)
+      reject(new Error('civimg 回源等待队列已满'))
     else civimgWaitQueue.push(run)
   })
 }
@@ -351,8 +375,11 @@ export function isCivitaiVideoUrl(url) {
  * @returns {Promise<Response>}
  */
 async function proxyCivitaiVideo(target, request, acquireSlot) {
-  const release = acquireSlot ? await acquireSlot() : null
+  // acquire 在 try 内执行（#202）：等待队列超限的拒绝同样走 502 语义
+  //（而非外层兜底的 500），release 保持 null 时 finally 为空操作
+  let release = null
   try {
+    if (acquireSlot) release = await acquireSlot()
     const range = request?.headers?.get?.('range') || ''
     const upstream = await fetchCivitaiVideo(target, range)
     if (!upstream.ok && upstream.status !== 206) {
