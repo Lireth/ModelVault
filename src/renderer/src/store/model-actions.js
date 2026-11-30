@@ -1,4 +1,10 @@
-import { state, replaceModels, modelIndexOf, effectiveFavorite } from './state'
+import {
+  state,
+  replaceModels,
+  modelIndexOf,
+  effectiveFavorite,
+  isScanBusy,
+} from './state'
 import { toast, confirmDialog } from './toast'
 import { applyMetaFlags } from './meta-apply'
 import { clearSelectedModel, openDetail } from './detail'
@@ -175,6 +181,13 @@ export async function revealModel(modelPath) {
  * @param {{silent?: boolean}} [opts] silent=true 时不弹成功提示（批量删除用，E4）
  */
 export async function deleteModel(id, opts = {}) {
+  // 扫描类忙守卫（#180）：后台校验完成时以枚举快照整体替换列表，交错的
+  // 删除会被旧快照复活；silent=true 为批量删除内部复用（批量自身持有
+  // multiSelect.busy，不在本守卫语义内）。扫描在途时拒绝并提示
+  if (isScanBusy()) {
+    if (!opts.silent) toast('warn', '正在扫描或校验中，请稍候再删除')
+    return false
+  }
   let res
   try {
     res = await window.api.models.deleteModel(id)
@@ -365,6 +378,13 @@ export async function handleMenuAction(id, action) {
  * @param {boolean} disabled 目标状态
  */
 export async function toggleDisabledModel(id, disabled) {
+  // 扫描类忙守卫（#180）：补齐 backgroundScanning（旧实现仅挡 scanning），
+  // 否则校验快照替换会用旧 id 复活刚改名的条目，且操作后的子树刷新被
+  // 局部扫描入口静默丢弃
+  if (isScanBusy()) {
+    toast('warn', '正在扫描或校验中，请稍候')
+    return false
+  }
   let res
   try {
     res = await window.api.models.toggleDisabled(id, disabled)
@@ -390,6 +410,11 @@ export async function toggleDisabledModel(id, disabled) {
  * @param {string} id 模型 id
  */
 export async function moveModelTo(id) {
+  // 扫描类忙守卫（#180）：与禁用/删除同一竞态面（快照复活 + 刷新静默丢弃）
+  if (isScanBusy()) {
+    toast('warn', '正在扫描或校验中，请稍候')
+    return false
+  }
   let res
   try {
     res = await window.api.models.moveModelTo(id)

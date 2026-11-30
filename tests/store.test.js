@@ -34,6 +34,7 @@ import {
   saveStoreDeltaNow,
   setDataRoot,
   setModelMeta,
+  setSettingsFlushAwaitTimeoutForTests,
   setStoreSaveErrorListener,
   suppressLibrarySettingsSave,
   switchDataRoot,
@@ -1831,6 +1832,42 @@ describe('库设置并发落盘串行化（A1）', () => {
       expect(flushed).toBe(true)
     } finally {
       vi.restoreAllMocks()
+    }
+  })
+
+  it('loadSettings 的写盘静止等待有上限：超时降级继续加载而非永久阻塞（#171）', async () => {
+    // 无界 flushSettingsSave 的 for(;;) 引用比较收敛循环在写链持续在途时
+    // 永不结束——loadSettings 是会话中期重入路径，改用有界变体后超时必须
+    // 降级继续（B3 底线：绝不卡死加载链路）。首个 rename 自限 50ms：
+    // 有界 flush（0ms 注入）必然先超时降级并告警，写链随后自愈（手动放行
+    // 不可行——链上后续任务会排队等待首个任务，用例失败时将级联卡死）
+    let gated = false
+    const realRename = fs.rename.bind(fs)
+    vi.spyOn(fs, 'rename').mockImplementation(async (src, dst) => {
+      if (gated) return realRename(src, dst)
+      gated = true
+      await new Promise((r) => setTimeout(r, 50))
+      return realRename(src, dst)
+    })
+    setSettingsFlushAwaitTimeoutForTests(0)
+    const warnSpy = vi.spyOn(logger, 'warn')
+    try {
+      // 产生待写快照：loadSettings 内的有界 flush 冲刷入队后遭遇在途写盘，
+      // 注入的 0ms 上限随即到期 → 降级继续加载并告警
+      await updateSettings({ theme: 'dark' })
+      const res = await loadSettings()
+      expect(res).toBeTruthy()
+      expect(
+        warnSpy.mock.calls.some((c) =>
+          String(c[0]).includes('按未静止继续加载'),
+        ),
+      ).toBe(true)
+      expect(gated).toBe(true)
+      await flushSettingsSave()
+    } finally {
+      vi.restoreAllMocks()
+      warnSpy.mockRestore()
+      setSettingsFlushAwaitTimeoutForTests()
     }
   })
 

@@ -301,6 +301,8 @@ export async function switchRoot(folder) {
       // 切回时经本地索引秒开恢复）
       if (isOfflineResult(res)) {
         state.folder = folder
+        // 扫描失败横幅属于旧库（#179）：库身份已切换，不清理会跨库串台
+        state.scanError = ''
         clearCoverOverrides()
         clearHashOverrides()
         clearBatchFailures()
@@ -321,6 +323,8 @@ export async function switchRoot(folder) {
     if (res?.cached && Array.isArray(res.models)) {
       // OP-02：切库后覆盖映射属于旧库，清空后以索引装饰结果为准
       clearCoverOverrides()
+      // 扫描失败横幅属于旧库（#179）：秒开新库列表时一并清理，不跨库串台
+      state.scanError = ''
       // O7：旧库的哈希覆盖一并清空，避免跨库 id/hash 残留
       clearHashOverrides()
       // B20/F3：失败明细属于旧库（id 语境已失效），切库即清，不留幻影

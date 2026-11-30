@@ -472,6 +472,38 @@ describe('库路径失效闭环（F1-offline）', () => {
     expect(state.missingRoots).toEqual(['d:\\gone'])
   })
 
+  it('switchRoot 秒开路径清理旧库的扫描失败横幅（#179 跨库串台）', async () => {
+    state.folder = 'D:\\models'
+    state.scanError = '旧库扫描失败'
+    api.models.openLibrary.mockResolvedValue({
+      root: 'D:\\other',
+      cached: true,
+      models: [makeModel('D:\\other\\cached.safetensors')],
+      settings: { modelsFolder: 'D:\\other', autoScan: false },
+      durationMs: 3,
+    })
+
+    await switchRoot('D:\\other')
+
+    expect(state.folder).toBe('D:\\other')
+    expect(state.scanError).toBe('')
+  })
+
+  it('switchRoot 离线路径同样清理扫描失败横幅（#179）', async () => {
+    state.folder = 'D:\\libA'
+    state.scanError = '旧库扫描失败'
+    api.models.openLibrary.mockResolvedValue({
+      error: '模型文件夹不存在或不是目录',
+      folderMissing: true,
+    })
+
+    await switchRoot('D:\\goneB')
+
+    expect(state.folder).toBe('D:\\goneB')
+    expect(state.folderMissing).toBe(true)
+    expect(state.scanError).toBe('')
+  })
+
   it('relocateFolder：取消选择保持离线态不变', async () => {
     state.folder = 'D:\\gone'
     state.folderMissing = true

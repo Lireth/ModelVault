@@ -349,6 +349,60 @@ describe('批量操作单次状态合并（O2）', () => {
     expect(state.toasts.some((t) => t.text.includes('均不是 LoRA'))).toBe(true)
   })
 
+  it('先释放再收敛的窗口内新批量任务不被旧任务 finally 踩踏（#177）', async () => {
+    state.folder = 'D:\\models'
+    state.models = [
+      makeModel('a', {
+        type: 'lora',
+        subCategory: 'role',
+        autoInfo: { triggerCandidates: ['t1'] },
+      }),
+    ]
+    state.multiSelect.ids = ['a']
+
+    // A（一键整理）：IPC 成功，收敛扫描挂起——此窗口内 busy 已按约定释放
+    api.models.organizeByTags.mockResolvedValue({
+      moved: 1,
+      failed: [],
+      skipped: [],
+    })
+    let releaseScan
+    api.models.partialScan.mockReturnValue(
+      new Promise((resolve) => {
+        releaseScan = resolve
+      }),
+    )
+    const pA = batchOrganizeByTags()
+    acceptConfirm()
+    await new Promise((r) => setTimeout(r, 20))
+    expect(state.multiSelect.busy).toBe(false)
+
+    // B（批量填入触发词）：busy 置回 true，挂在 saveModelData 上
+    let releaseB
+    api.models.saveModelData.mockReturnValue(
+      new Promise((resolve) => {
+        releaseB = resolve
+      }),
+    )
+    const pB = batchApplyTriggers()
+    await new Promise((r) => setTimeout(r, 20))
+    expect(state.multiSelect.busy).toBe(true)
+    // 用户对 B 请求取消（Esc）：A 的收尾不得吞掉该标志
+    state.multiSelect.cancelRequested = true
+
+    // A 的收敛扫描落定 → A 的 finally 被代际门控跳过
+    releaseScan({ models: [], root: state.folder, errors: [] })
+    await pA
+    expect(state.multiSelect.busy).toBe(true)
+    expect(state.multiSelect.cancelRequested).toBe(true)
+
+    // B 自行落定后由 B 复位（旧收尾若是无条件复位，B 落定前 busy 已被提前解禁）
+    releaseB({ meta: { triggerWords: 't1' } })
+    await pB
+    expect(state.multiSelect.busy).toBe(false)
+    expect(state.multiSelect.cancelRequested).toBe(false)
+  })
+
   it('批量删除：确认后单趟移除并清理 selectedId 与选区', async () => {
     state.models = [makeModel('a'), makeModel('b'), makeModel('c')]
     state.selectedId = 'b'

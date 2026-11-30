@@ -128,10 +128,18 @@ async function writeBootstrapFile() {
  * @returns {Promise<Record<string, any>>} 合并后的设置视图
  */
 export async function loadSettings() {
-  // OPT-4：先完整冲刷防抖待写再读盘——重入场景（loadStore 链路会在会话中
+  // OPT-4：先冲刷防抖待写再读盘——重入场景（loadStore 链路会在会话中
   // 再次调用本函数）若读到滞后的磁盘，会用陈旧引导层重置内存，把尚未落盘的
-  // 激活库/库列表更新静默回滚。无待写时冲刷为立即返回的空操作
-  await flushSettingsSave()
+  // 激活库/库列表更新静默回滚。无待写时冲刷为立即返回的空操作。
+  // B3（#171）：等待有上限——flushSettingsSave 的 for(;;) 引用比较收敛
+  // 循环在设置连续入队时可不收敛，其余调用方均已改用有界变体，唯独此处
+  // 裸 await 无上限版本且恰是会话中期重入路径。超时按未静止继续读盘并
+  // 告警（与 reloadCurrentRootData 同一降级底线：绝不卡死加载链路），
+  // 在途写盘仍在后台续跑，迟到快照由写链自身按内容覆盖
+  const settingsFlushed = await flushSettingsSaveBounded()
+  if (!settingsFlushed) {
+    logger.warn('设置写盘链静止等待超时（磁盘无响应），按未静止继续加载')
+  }
   let rawGlobal = null
   let globalCorrupt = false
   try {
