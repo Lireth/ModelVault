@@ -169,7 +169,8 @@ let reloadPendingWrites = null
  * 还会用非递归 mkdir 重建空 .modelvault 令交换与回滚双双失败。
  * 幂等：窗口已开启时保留既有登记，供 restoreLibraryLocked 与
  * reloadCurrentRootData 嵌套复用。
- * @param {string} root 恢复目标根目录（须为当前激活根才建立屏障）
+ * @param {string|null} root 恢复目标根目录（须为当前激活根才建立屏障；
+ *   空根时直接返回 false，调用方多为 getCurrentRoot() 直传）
  * @returns {boolean} 窗口实际建立（或已处于开启态）时为 true
  */
 export function beginRootReloadWindow(root) {
@@ -416,7 +417,10 @@ function writeMetaEntry(modelId, meta) {
   // data 对象上，loadData 整体替换后会丢失，由 endRootReloadWindow 补进新数据；
   // 登记携带写入时刻的根——窗口中途切库后，跨根登记在重放时按根丢弃
   if (reloadPendingWrites) {
-    reloadPendingWrites.push({ relKey, normalized, root: getCurrentRoot() })
+    // relKey 非空与「写入时刻根已设置」同时成立（toRelKey 对空根返回 null），
+    // 且两处读取之间无 await——收窄仅为类型诚实，登记条目 root 恒为 string
+    const root = getCurrentRoot()
+    if (root) reloadPendingWrites.push({ relKey, normalized, root })
   }
   return normalized
 }
@@ -493,11 +497,15 @@ export function removeModelMeta(modelId) {
   // 替换会让恢复副本里的条目复活并写回磁盘，由 endRootReloadWindow 把删除
   // 意图补进新数据。登记携带删除时刻的根，跨根条目在重放时按根丢弃
   if (reloadPendingWrites) {
-    reloadPendingWrites.push({
-      relKey,
-      normalized: null,
-      root: getCurrentRoot(),
-    })
+    // 与 writeMetaEntry 同一收窄：relKey 非空 ⇒ 根已设置（无 await 间隙）
+    const root = getCurrentRoot()
+    if (root) {
+      reloadPendingWrites.push({
+        relKey,
+        normalized: null,
+        root,
+      })
+    }
   }
   scheduleSave()
   return true
