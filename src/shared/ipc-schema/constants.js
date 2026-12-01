@@ -23,6 +23,7 @@ export const IPC_EVENT_CHANNELS = Object.freeze([
   'models:watcherStopped',
   'models:transferProgress',
   'models:importProgress',
+  'models:backupProgress',
 ])
 
 /**

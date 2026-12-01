@@ -4,6 +4,7 @@ import os from 'node:os'
 import path from 'node:path'
 import fsp from 'node:fs/promises'
 import crypto from 'node:crypto'
+import { BrowserWindow } from 'electron'
 import { strToU8, zipSync, unzipSync, Zip, ZipDeflate } from 'fflate'
 import {
   BACKUP_FORMAT,
@@ -67,6 +68,8 @@ vi.mock('electron', () => ({
     isPackaged: true,
   },
   dialog: dialogMock,
+  // P3-1 进度广播目标窗口（用例内按需 mockReturnValue 注入假窗口）
+  BrowserWindow: Object.assign(vi.fn(), { getAllWindows: vi.fn(() => []) }),
 }))
 
 // B3：atomicWriteFile 可按目录前缀挂起（模拟死亡网络盘/半挂载 USB 上
@@ -102,7 +105,7 @@ vi.mock('../src/main/services/backup-zip', async (importOriginal) => {
   const actual = await importOriginal()
   return {
     ...actual,
-    writeBackupZipToFile: async (file, parts) => {
+    writeBackupZipToFile: async (file, parts, options) => {
       if (zipHook.failPrefix && String(file).startsWith(zipHook.failPrefix)) {
         throw new Error('模拟写入故障')
       }
@@ -111,7 +114,8 @@ vi.mock('../src/main/services/backup-zip', async (importOriginal) => {
         gate.entered = true
         await gate.promise
       }
-      return actual.writeBackupZipToFile(file, parts)
+      // P3-1：onProgress 经 options 透传真实实现
+      return actual.writeBackupZipToFile(file, parts, options)
     },
     streamBackupZip: async (filePath, opts) => {
       if (streamHook.fail) throw new Error('模拟解压故障')
@@ -542,6 +546,40 @@ describe('exportBackup', () => {
     expect(Object.keys(zip).some((k) => k.includes('thumbs'))).toBe(false)
   })
 
+  it('导出打包广播条目级进度事件（P3-1）：首帧 total、末帧 finished', async () => {
+    const root = makeLibrary()
+    setDataRoot(root)
+    await loadData()
+    const outZip = path.join(mkTmp('modelvault-out-'), 'backup.zip')
+    dialogMock.showSaveDialog.mockResolvedValue({
+      canceled: false,
+      filePath: outZip,
+    })
+    const win = { isDestroyed: () => false, webContents: { send: vi.fn() } }
+    vi.mocked(BrowserWindow.getAllWindows).mockReturnValue([win])
+
+    const res = await exportBackup(null)
+
+    expect(res.error).toBeUndefined()
+    const events = win.webContents.send.mock.calls
+      .filter(([channel]) => channel === 'models:backupProgress')
+      .map(([, payload]) => payload)
+    // 首帧（force 必达）：总数 = 设置 + 元数据 + 清单 + 封面（本库 2 张 → 5）
+    expect(events[0]).toEqual({ stage: 'export', done: 0, total: 5 })
+    // 末帧（force 必达）：收尾帧让渲染层浮条隐藏
+    expect(events[events.length - 1]).toEqual({
+      stage: 'export',
+      done: 1,
+      total: 1,
+      finished: true,
+    })
+    // 中间帧（200ms 节流后仍可达的帧）done 单调不减
+    const doneList = events.map((e) => e.done)
+    for (let i = 1; i < doneList.length; i++) {
+      expect(doneList[i]).toBeGreaterThanOrEqual(doneList[i - 1])
+    }
+  })
+
   it('selected 模式只打包选中模型的标注与引用封面（FN-08）', async () => {
     const root = makeLibrary()
     setDataRoot(root)
@@ -933,6 +971,41 @@ describe('importBackup', () => {
     expect(saved.theme).toBe('light')
     expect(saved.sortBy).toBe('size')
     expect(saved.modelsFolder).toBeUndefined()
+  })
+
+  it('恢复解压广播封面级进度事件（P3-1）：初始帧 + 收尾帧', async () => {
+    const zipPath = makeBackupZip(
+      path.join(mkTmp('modelvault-out-'), 'backup.zip'),
+    )
+    const target = mkTmp('modelvault-target-')
+    dialogMock.showOpenDialog
+      .mockResolvedValueOnce({ canceled: false, filePaths: [zipPath] })
+      .mockResolvedValueOnce({ canceled: false, filePaths: [target] })
+    const win = { isDestroyed: () => false, webContents: { send: vi.fn() } }
+    vi.mocked(BrowserWindow.getAllWindows).mockReturnValue([win])
+
+    const res = await importBackup(null)
+
+    expect(res.error).toBeUndefined()
+    expect(res.libraryRestored.covers).toBe(1)
+    const events = win.webContents.send.mock.calls
+      .filter(([channel]) => channel === 'models:backupProgress')
+      .map(([, payload]) => payload)
+    // 初始帧（force 必达）：分母为清单声明的封面总数（makeBackupZip → 1）
+    expect(events[0]).toEqual({ stage: 'restore', done: 0, total: 1 })
+    // 末帧（force 必达）：收尾帧让渲染层浮条隐藏。
+    // 中间帧（封面落盘完成）受 200ms 节流——快速测试中不保证可达，
+    // 仅约束已送达帧的 done 单调不减（与导出侧同一断言口径）
+    expect(events[events.length - 1]).toEqual({
+      stage: 'restore',
+      done: 0,
+      total: 0,
+      finished: true,
+    })
+    const doneList = events.map((e) => e.done)
+    for (let i = 1; i < doneList.length; i++) {
+      expect(doneList[i]).toBeGreaterThanOrEqual(doneList[i - 1])
+    }
   })
 
   it('大封面跨解压分块仍逐张写入目标目录（含空封面条目）', async () => {

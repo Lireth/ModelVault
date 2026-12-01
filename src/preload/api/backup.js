@@ -1,4 +1,4 @@
-import { invokeValidated } from '../core'
+import { invokeValidated, subscribe } from '../core'
 
 /** 备份与导出域 api 切片（schema-backup：zip 备份、模型清单导出，models 命名空间） */
 export const backupModelApi = {
@@ -18,4 +18,10 @@ export const backupModelApi = {
   exportBackup: (options) => invokeValidated('models:exportBackup', options),
   /** 从备份恢复（FEAT-3）：zip → 设置 + 指定库，返回 { settingsRestored, libraryRestored? } / { canceled } / { error } */
   importBackup: () => invokeValidated('models:importBackup'),
+  /**
+   * 订阅备份进度事件（P3-1）：快照 { stage: 'export'|'restore', done, total,
+   * finished? }——条目级打包/解压进度，finished=true 为收尾帧（浮条隐藏）
+   * @param {(payload: any) => void} listener 事件回调
+   */
+  onBackupProgress: (listener) => subscribe('models:backupProgress', listener),
 }

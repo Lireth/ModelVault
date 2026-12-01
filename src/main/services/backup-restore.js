@@ -1,4 +1,4 @@
-import { dialog } from 'electron'
+import { BrowserWindow, dialog } from 'electron'
 import fs from 'node:fs/promises'
 import path from 'node:path'
 import logger from '../logger'
@@ -46,6 +46,31 @@ const MAX_BACKUP_BYTES = 2 * 1024 * 1024 * 1024
 const RESTORE_TMP_PREFIX = `${DATA_DIR}.restore-`
 /** 覆盖恢复时旧数据的留存目录前缀 */
 const BACKUP_DIR_PREFIX = `${DATA_DIR}.bak-`
+
+/* ---------------- 进度广播（P3-1：条目级，分钟级解压不再无反馈） ---------------- */
+
+/** 进度推送节流间隔（ms）：数百封面的逐条落盘不刷爆 IPC（与导出侧同一口径） */
+const RESTORE_PROGRESS_INTERVAL_MS = 200
+let lastRestoreProgressAt = 0
+
+/**
+ * 向全部存活窗口广播恢复进度（与导出侧 broadcastBackupProgress 同一模式）。
+ * force=true 绕过节流（初始帧与结束帧必达）。
+ * @param {{stage: string, done: number, total: number, finished?: boolean}} progress 进度快照
+ * @param {boolean} [force] 是否绕过节流
+ */
+function broadcastRestoreProgress(progress, force = false) {
+  const now = Date.now()
+  if (!force && now - lastRestoreProgressAt < RESTORE_PROGRESS_INTERVAL_MS) {
+    return
+  }
+  lastRestoreProgressAt = now
+  for (const win of BrowserWindow.getAllWindows()) {
+    if (!win.isDestroyed()) {
+      win.webContents.send('models:backupProgress', progress)
+    }
+  }
+}
 
 /**
  * 路径存在性判断（不区分文件/目录）
@@ -104,6 +129,7 @@ async function pruneRestoreArtifacts(root, keepBakName) {
  * @param {string} filePath 备份 zip 路径
  * @param {number} [skippedCovers] 解压阶段跳过的非法封面条目数（B-04）
  * @param {boolean} [restoreSettings] 是否恢复备份中的库设置（manifest.settings）
+ * @param {number} [expectedCovers] 清单声明的封面总数（P3-1 进度分母，未知为 0）
  * @returns {Promise<{root: string, models: number, covers: number, skipped: number,
  *   settingsRestored: boolean}>}
  */
@@ -112,11 +138,18 @@ async function restoreLibrary(
   filePath,
   skippedCovers = 0,
   restoreSettings = true,
+  expectedCovers = 0,
 ) {
   // V-02：恢复会整体替换目标库的 .modelvault，必须与扫描/局部扫描/切库互斥。
   // 拿不到锁时抛出 EBUSY，由 importBackup 转换为「正在…，请稍候」
   return runMaintenance('restore', root, () =>
-    restoreLibraryLocked(root, filePath, skippedCovers, restoreSettings),
+    restoreLibraryLocked(
+      root,
+      filePath,
+      skippedCovers,
+      restoreSettings,
+      expectedCovers,
+    ),
   )
 }
 
@@ -125,12 +158,15 @@ async function restoreLibrary(
  * @param {string} root 目标模型根目录
  * @param {string} filePath 备份 zip 路径
  * @param {number} skippedCovers 解压阶段跳过的非法封面条目数
+ * @param {boolean} restoreSettings 是否恢复备份中的库设置
+ * @param {number} expectedCovers 清单声明的封面总数（P3-1 进度分母）
  */
 async function restoreLibraryLocked(
   root,
   filePath,
   skippedCovers = 0,
   restoreSettings = true,
+  expectedCovers = 0,
 ) {
   // 静止两路写盘链（B1/B-02 修复配套）：在途的防抖/原子写完成于目录交换之后时，
   // 其 rename 会把恢复前的旧数据覆盖到刚恢复的 store.json / settings.json 上。
@@ -171,15 +207,23 @@ async function restoreLibraryLocked(
   const tmpDir = `${dataDir}.restore-${stamp}`
   const coversDir = path.join(tmpDir, COVERS_DIR)
   let covers = 0
+  // P3-1：解压尚未开始先广播初始帧（flush/覆盖确认可能耗时数秒，浮条先出现）
+  broadcastRestoreProgress(
+    { stage: 'restore', done: 0, total: expectedCovers },
+    true,
+  )
   try {
     await fs.rm(tmpDir, { recursive: true, force: true })
     await fs.mkdir(coversDir, { recursive: true })
     const stats = { skippedCovers }
     const decoder = new TextDecoder()
     // 封面解压完成即交由有界写队列落盘（O7）：临时目录仅承载文件，
-    // 内存中只保留排队/在写的少量封面字节
+    // 内存中只保留排队/在写的少量封面字节。
+    // P3-1：封面落盘进度经节流广播（分母为清单声明的封面总数）
     const unzipped = await streamBackupZip(filePath, {
       stats,
+      expectedCovers,
+      onProgress: (progress) => broadcastRestoreProgress(progress),
       // name 由 safeCoverName 校验过（不安全条目在解压阶段已跳过），此处可直接落盘
       coverWriter: async (name, data) => {
         await fs.writeFile(path.join(coversDir, name), data)
@@ -258,6 +302,11 @@ async function restoreLibraryLocked(
     throw err
   } finally {
     suppressLibrarySettingsSave(null)
+    // P3-1：恢复收尾（成败皆然）广播结束帧，渲染层浮条据此隐藏
+    broadcastRestoreProgress(
+      { stage: 'restore', done: 0, total: 0, finished: true },
+      true,
+    )
   }
 }
 
@@ -318,8 +367,19 @@ async function restorePartialLibrary(root, filePath, manifest) {
     let covers = 0
     /** @type {string[]} */
     const writtenCovers = []
+    // P3-1：合并恢复初始帧（flush 后、解压前浮条先出现）
+    broadcastRestoreProgress(
+      {
+        stage: 'restore',
+        done: 0,
+        total: manifest.library?.covers || 0,
+      },
+      true,
+    )
     try {
       const unzipped = await streamBackupZip(filePath, {
+        expectedCovers: manifest.library?.covers || 0,
+        onProgress: (progress) => broadcastRestoreProgress(progress),
         coverWriter: async (name, data) => {
           const dest = path.join(coversDir, name)
           // CodeQL #15：access 预检 + writeFile 存在 check-then-write 竞态，
@@ -396,6 +456,12 @@ async function restorePartialLibrary(root, filePath, manifest) {
         await fs.rm(file, { force: true }).catch(() => {})
       }
       throw err
+    } finally {
+      // P3-1：合并恢复收尾（成败皆然）广播结束帧，渲染层浮条据此隐藏
+      broadcastRestoreProgress(
+        { stage: 'restore', done: 0, total: 0, finished: true },
+        true,
+      )
     }
   })
 }
@@ -538,6 +604,7 @@ export async function importBackup(win) {
         filePath,
         0,
         manifest.settings === true,
+        manifest.library?.covers || 0,
       )
       logger.info(
         `备份已恢复: ${filePath} → ${root}（${libraryRestored.models} 模型 / ${libraryRestored.covers} 封面）`,

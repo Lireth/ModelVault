@@ -184,6 +184,11 @@ export const state = shallowReactive({
   importProgress:
     /** @type {{ done: number, total: number, bytes: number, totalBytes: number, fileName?: string, canceled?: boolean, canceling?: boolean } | null} */
     (null),
+  // P3-1：备份导出/恢复条目级进度快照（{stage:'export'|'restore',done,total}），
+  // 由主进程 models:backupProgress 事件整体替换；null = 无进行中备份操作
+  backupProgress:
+    /** @type {{ stage: string, done: number, total: number, finished?: boolean } | null} */
+    (null),
   // 局部增量扫描在途（B-01）：与全量 scanning 分离，不显示全屏扫描遮罩，
   // 但同样参与「切库/再次扫描」的互斥判断，避免旧根结果合并进新库。
   partialScanning: false,

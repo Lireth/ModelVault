@@ -1,4 +1,4 @@
-import { app, dialog } from 'electron'
+import { app, BrowserWindow, dialog } from 'electron'
 import fs from 'node:fs/promises'
 import path from 'node:path'
 import logger from '../logger'
@@ -36,6 +36,29 @@ const COVER_IO_CONCURRENCY = 8
 
 /** 导出临时包进程内单调序号（A1）：并发导出各自独立 tmp，互不截断/互不清理踩踏 */
 let exportTmpSeq = 0
+
+/* ---------------- 进度广播（P3-1：条目级，分钟级打包不再无反馈） ---------------- */
+
+/** 进度推送节流间隔（ms）：数百封面的逐条完成不刷爆 IPC（与传输进度同一口径） */
+const BACKUP_PROGRESS_INTERVAL_MS = 200
+let lastBackupProgressAt = 0
+
+/**
+ * 向全部存活窗口广播备份进度（与 transferProgress 同一广播模式）。
+ * force=true 绕过节流（初始帧与结束帧必达）。
+ * @param {{stage: string, done: number, total: number, finished?: boolean}} progress 进度快照
+ * @param {boolean} [force] 是否绕过节流
+ */
+function broadcastBackupProgress(progress, force = false) {
+  const now = Date.now()
+  if (!force && now - lastBackupProgressAt < BACKUP_PROGRESS_INTERVAL_MS) return
+  lastBackupProgressAt = now
+  for (const win of BrowserWindow.getAllWindows()) {
+    if (!win.isDestroyed()) {
+      win.webContents.send('models:backupProgress', progress)
+    }
+  }
+}
 
 /**
  * 有限并发映射（A-01）：固定数量的 worker 抢占式领取任务，
@@ -274,10 +297,22 @@ export async function exportBackup(win, options = {}) {
   // A1（#72）：手动导出没有 auto-backup 的 running 互斥，并发导出同一目标
   // 共享 <target>.tmp 会互相截断与清理踩踏——临时名带进程内序号彼此独立
   const tmp = `${target}.${process.pid}.${++exportTmpSeq}.tmp`
+  // P3-1：写包期间广播条目级进度——首帧/末帧 force 必达，中间 200ms 节流；
+  // 无论成败收尾都广播 finished，渲染层浮条据此隐藏
+  broadcastBackupProgress(
+    {
+      stage: 'export',
+      done: 0,
+      total: 2 + (parts.storeText ? 1 : 0) + parts.covers.length,
+    },
+    true,
+  )
   try {
     // OPT-10：封面逐个读入压缩流，不再把所有封面缓冲进内存。
     // 压缩期间主进程仅保留当前读块，内存峰值与封面总量解耦。
-    await writeBackupZipToFile(tmp, parts)
+    await writeBackupZipToFile(tmp, parts, {
+      onProgress: (progress) => broadcastBackupProgress(progress),
+    })
     /** @type {import('node:fs/promises').FileHandle|null} */
     let fh = null
     try {
@@ -289,6 +324,10 @@ export async function exportBackup(win, options = {}) {
     await renameReplacing(tmp, target)
     const outStat = await fs.stat(target)
     logger.info(`备份已导出: ${target}（${models} 模型 / ${covers} 封面）`)
+    broadcastBackupProgress(
+      { stage: 'export', done: 1, total: 1, finished: true },
+      true,
+    )
     return {
       path: target,
       sizeBytes: outStat.size,
@@ -302,6 +341,10 @@ export async function exportBackup(win, options = {}) {
     // 失败时只清理本次半成品 tmp；目标位置（可能是用户既有文件）不动
     await fs.rm(tmp, { force: true }).catch(() => {})
     logger.warn(`备份导出失败: ${errorMessage(err)}`)
+    broadcastBackupProgress(
+      { stage: 'export', done: 0, total: 0, finished: true },
+      true,
+    )
     return { error: `备份写入失败: ${errorMessage(err)}` }
   }
 }

@@ -758,12 +758,12 @@ describe('批量操作单次状态合并（O2）', () => {
     )
     // 单模型最多取前 4 张（BATCH_CIVITAI_IMAGES_PER_MODEL）
     expect(api.models.civitaiImportImages).toHaveBeenCalledTimes(1)
-    expect(api.models.civitaiImportImages).toHaveBeenCalledWith('nocover', [
-      { url: 'u1' },
-      { url: 'u2' },
-      { url: 'u3' },
-      { url: 'u4' },
-    ])
+    // O8 收尾：导入附带取消令牌（第 3 参 opId）
+    expect(api.models.civitaiImportImages).toHaveBeenCalledWith(
+      'nocover',
+      [{ url: 'u1' }, { url: 'u2' }, { url: 'u3' }, { url: 'u4' }],
+      expect.any(String),
+    )
     // 封面结果与 civitaiUrl 同步到本地列表
     const m = state.models.find((mm) => mm.id === 'nocover')
     expect(m.hasManualCover).toBe(true)

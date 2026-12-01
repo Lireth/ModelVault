@@ -136,6 +136,8 @@ function makeComponentApiMock() {
       onThumbsReady: vi.fn(() => () => {}),
       onStoreError: vi.fn(() => () => {}),
       onFsChanged: vi.fn(() => () => {}),
+      onImportProgress: vi.fn(() => () => {}),
+      onBackupProgress: vi.fn(() => () => {}),
     },
     settings: { update: vi.fn() },
     window: { setTheme: vi.fn(() => Promise.resolve()) },
@@ -165,6 +167,8 @@ function resetStoreState() {
   state.scanning = false
   state.backgroundScanning = false
   state.importing = false
+  // P3-1：备份进度浮条快照复位，避免跨用例残留
+  state.backupProgress = null
   state.scanError = ''
   // F1-offline：离线态与失效库清单
   state.folderMissing = false

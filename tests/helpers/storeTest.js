@@ -64,6 +64,7 @@ export function makeApiMock() {
       onScanProgress: vi.fn(() => () => {}),
       onWarmupProgress: vi.fn(() => () => {}),
       onImportProgress: vi.fn(() => () => {}),
+      onBackupProgress: vi.fn(() => () => {}),
       cancelOp: vi.fn(() => Promise.resolve({ ok: true })),
       onMenuAction: vi.fn(() => () => {}),
       onThumbsReady: vi.fn(() => () => {}),
@@ -97,6 +98,7 @@ export function resetStoreTestState(api) {
   state.importing = false
   state.partialScanning = false
   state.importProgress = null
+  state.backupProgress = null
   state.scanError = ''
   // F1-offline：离线态与失效库清单
   state.folderMissing = false

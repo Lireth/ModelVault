@@ -52,10 +52,12 @@ const MIME_EXT = {
  * body 由消费方接力：导入路径 readCivitaiImageBody 逐段空闲计时，协议
  * 代理与视频一致（renderer 背压驱动的流式回传不设总量时限）。
  * @param {string} url 已通过 isAllowedCivitaiImageUrl 校验的图片地址
+ * @param {AbortSignal|null} [signal] 取消信号（O8 收尾）：与头部超时合并
  * @returns {Promise<Response>}
  */
-export async function fetchCivitaiImage(url) {
-  // 头部阶段超时：与 fetchCivitaiVideo 同一模型，CDN 连接挂死时中止而非无限悬挂
+export async function fetchCivitaiImage(url, signal = null) {
+  // 头部阶段超时：与 fetchCivitaiVideo 同一模型，CDN 连接挂死时中止而非无限悬挂。
+  // O8 收尾：用户取消信号与头部超时经 AbortSignal.any 合并，两者任一触发即中止
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), IMAGE_HEADER_TIMEOUT_MS)
   try {
@@ -66,13 +68,19 @@ export async function fetchCivitaiImage(url) {
           Accept: 'image/avif,image/webp,image/apng,image/*,*/*;q=0.8',
           Referer: 'https://civitai.red/',
         },
-        signal: controller.signal,
+        signal: signal
+          ? AbortSignal.any([signal, controller.signal])
+          : controller.signal,
       },
       isAllowedCivitaiImageUrl,
       'Civitai 图片请求',
       { useSessionCookies: true },
     )
   } catch (err) {
+    // 用户主动取消原样上抛（AbortError），与头部超时的转译文案区分
+    if (signal?.aborted && err instanceof Error && err.name === 'AbortError') {
+      throw err
+    }
     if (controller.signal.aborted && errorName(err) === 'AbortError') {
       throw new Error(
         `图片上游 ${IMAGE_HEADER_TIMEOUT_MS / 1000}s 内未响应（连接挂起），已中止`,
@@ -159,18 +167,23 @@ export function readCivitaiImageBody(response, { idleTimeoutMs = 0 } = {}) {
 /**
  * 下载 Civitai 示例图并做内容校验（仅下载白名单 CDN 的图片）。
  * 返回图片字节与按 Content-Type 推断的扩展名，落盘由封面保存层负责。
+ * 可取消（O8 收尾）：signal 中止时以 AbortError 原样上抛（头部等待与响应体
+ * 读取两阶段均生效——响应体经请求级 signal 传导中止），调用方据此把该张
+ * 计入取消收尾而非下载失败。
  * @param {string} url 图片 URL（必须命中 isAllowedCivitaiImageUrl）
- * @returns {Promise<any>} 成功 {buf, ext}；失败 {error}
+ * @param {AbortSignal|null} [signal] 取消信号（批量导入的 opId 链路）
+ * @returns {Promise<any>} 成功 {buf, ext}；失败 {error}；用户取消时抛 AbortError
  */
-export async function downloadCivitaiImage(url) {
+export async function downloadCivitaiImage(url, signal = null) {
   if (!isAllowedCivitaiImageUrl(url)) {
     return { error: '图片地址不在 Civitai CDN 白名单内，已拒绝下载' }
   }
   /** @type {Response} */
   let response
   try {
-    response = await fetchCivitaiImage(url)
+    response = await fetchCivitaiImage(url, signal)
   } catch (err) {
+    if (signal?.aborted) throw err
     if (
       err instanceof Error &&
       (err.name === 'TimeoutError' || err.name === 'AbortError')
@@ -189,6 +202,8 @@ export async function downloadCivitaiImage(url) {
       idleTimeoutMs: IMAGE_BODY_IDLE_TIMEOUT_MS,
     })
   } catch (err) {
+    // 响应体读取中止（请求级 signal 传导）：用户取消原样上抛，不计入失败
+    if (signal?.aborted) throw err
     return { error: `图片内容读取失败: ${errorMessage(err)}` }
   }
   if (buf.length === 0) {

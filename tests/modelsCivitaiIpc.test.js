@@ -648,6 +648,71 @@ describe('models:civitaiImportImages', () => {
     })
     expect(refreshCoverThumbnail).not.toHaveBeenCalled()
   })
+
+  it('单张下载中止（AbortError）：响应归一为 canceled，已导入部分保留（O8 收尾）', async () => {
+    const id = await touchModel()
+    downloadCivitaiImage
+      .mockResolvedValueOnce({ buf: Buffer.from('img1'), ext: 'png' })
+      .mockRejectedValueOnce(
+        Object.assign(new Error('已终止'), { name: 'AbortError' }),
+      )
+    saveCoverBuffer.mockResolvedValue({ cover: 'covers/x.png' })
+    appendCoverMeta.mockImplementation((_id, cover) => ({
+      meta: { cover, covers: [cover] },
+    }))
+
+    const res = await getRegisteredHandler('models:civitaiImportImages')(
+      makeEvent(),
+      {
+        id,
+        images: [
+          { url: 'https://civitai.com/1.png' },
+          { url: 'https://civitai.com/2.png' },
+        ],
+      },
+    )
+
+    expect(downloadCivitaiImage).toHaveBeenCalledTimes(2)
+    expect(res.canceled).toBe(true)
+    expect(res.added).toBe(1)
+    expect(res.failed).toEqual([])
+    // 取消收尾不做收尾刷新（无完整封面响应）
+    expect(refreshCoverThumbnail).not.toHaveBeenCalled()
+  })
+
+  it('取消令牌经 wrapHandler 剥离并透传信号到下载层（O8 收尾）', async () => {
+    const id = await touchModel()
+    downloadCivitaiImage.mockResolvedValue({
+      buf: Buffer.from('x'),
+      ext: 'png',
+    })
+    saveCoverBuffer.mockResolvedValue({ cover: 'covers/x.png' })
+    appendCoverMeta.mockImplementation((_id, cover) => ({
+      meta: { cover, covers: [cover] },
+    }))
+    buildCoverResponse.mockReturnValue({
+      cover: 'covers/x.png',
+      coverUrl: 'mvimg:///x.png',
+      covers: ['covers/x.png'],
+      meta: { cover: 'covers/x.png' },
+    })
+
+    const res = await getRegisteredHandler('models:civitaiImportImages')(
+      makeEvent(),
+      {
+        id,
+        images: [{ url: 'https://civitai.com/1.png' }],
+        // opId 经 OPT-18 协议剥离出 payload，转为 AbortSignal 传给下载层
+        opId: 'op-img-cancel',
+      },
+    )
+
+    expect(res.canceled).toBeUndefined()
+    expect(downloadCivitaiImage).toHaveBeenCalledWith(
+      'https://civitai.com/1.png',
+      expect.any(AbortSignal),
+    )
+  })
 })
 
 describe('models:warmupHash', () => {

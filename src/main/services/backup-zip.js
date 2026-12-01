@@ -98,9 +98,12 @@ export function unzipBackupAsync(bytes) {
  * @param {string} filePath 输出 zip 路径
  * @param {{settingsText: string, storeText?: string, manifestText: string,
  *   covers?: Array<{name: string, path: string}>}} contents
+ * @param {{onProgress?: ((progress: {stage: string, done: number, total: number}) => void) | null}} [options]
+ *   onProgress 条目级进度回调（P3-1）：每个条目（设置/元数据/封面/清单）
+ *   写入完成后调用 {stage:'pack', done, total}；不传则零额外开销
  * @returns {Promise<void>} 写入完成
  */
-export function writeBackupZipToFile(filePath, contents) {
+export function writeBackupZipToFile(filePath, contents, { onProgress } = {}) {
   return new Promise((resolve, reject) => {
     const out = createWriteStream(filePath)
     let settled = false
@@ -215,12 +218,28 @@ export function writeBackupZipToFile(filePath, contents) {
     }
 
     ;(async () => {
+      // P3-1 条目级进度：总数 = 文本条目（设置/元数据/清单）+ 封面数；
+      // 每完成一项推进一格，分钟级打包不再无反馈
+      const coverCount = (contents.covers || []).length
+      const total = 2 + (contents.storeText ? 1 : 0) + coverCount
+      let done = 0
+      const step = () => {
+        done += 1
+        onProgress?.({ stage: 'pack', done, total })
+      }
       await addText('settings.json', contents.settingsText)
-      if (contents.storeText)
+      step()
+      if (contents.storeText) {
         await addText(`${LIB_PREFIX}${DATA_FILE}`, contents.storeText)
-      for (const cover of contents.covers || []) await addCover(cover)
+        step()
+      }
+      for (const cover of contents.covers || []) {
+        await addCover(cover)
+        step()
+      }
       // manifest 放在最后：前面的条目均已成功加入后，清单才声明完整内容
       await addText('manifest.json', contents.manifestText)
+      step()
       archive.end()
     })().catch(fail)
   })
@@ -278,10 +297,14 @@ function concatBytes(chunks, size) {
  * @param {string} filePath zip 文件路径
  * @param {{manifestOnly?: boolean, stats?: {skippedCovers: number} | null,
  *   coverWriter?: ((name: string, data: Uint8Array) => Promise<void>) | null,
- *   skipCovers?: boolean}} [options]
+ *   skipCovers?: boolean,
+ *   expectedCovers?: number,
+ *   onProgress?: ((progress: {stage: string, done: number, total: number}) => void) | null}} [options]
  *   manifestOnly 仅解出 manifest.json；stats 用于回传被跳过的非法封面条目数；
  *   coverWriter 在封面条目解压完成时直接交给调用方落盘（OPT-10：不在内存
- *   聚合全部封面）；skipCovers 连封面解压也跳过（仅设置恢复场景）
+ *   聚合全部封面）；skipCovers 连封面解压也跳过（仅设置恢复场景）；
+ *   expectedCovers 清单声明的封面总数（P3-1 进度分母，未知为 0）；
+ *   onProgress 封面落盘完成时调用 {stage:'unpack', done, total}
  * @returns {Promise<Record<string, Uint8Array>>} 非封面条目名 → 内容
  */
 export async function streamBackupZip(
@@ -291,6 +314,8 @@ export async function streamBackupZip(
     stats = null,
     coverWriter = null,
     skipCovers = false,
+    expectedCovers = 0,
+    onProgress = null,
   } = {},
 ) {
   // 无原型对象：条目名来自不可信 zip，避免任何特殊键影响查找语义
@@ -323,6 +348,13 @@ export async function streamBackupZip(
     wake()
   }
 
+  /** 封面落盘完成计数（P3-1 进度） */
+  let coversDone = 0
+  const reportCoverProgress = () => {
+    coversDone += 1
+    onProgress?.({ stage: 'unpack', done: coversDone, total: expectedCovers })
+  }
+
   /** 活跃写入有空位时从队首领取任务执行（完成后再领取，失败统一 fail） */
   const startQueuedCoverWrites = () => {
     const writer = coverWriter
@@ -341,6 +373,7 @@ export async function streamBackupZip(
         .then(() => {
           activeWrites -= 1
           task.settle()
+          reportCoverProgress()
           startQueuedCoverWrites()
           wakeBacklog()
         })

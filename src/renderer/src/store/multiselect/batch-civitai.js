@@ -350,7 +350,11 @@ export async function batchCivitaiImages() {
       }
       let imp
       try {
-        imp = await window.api.models.civitaiImportImages(id, picked)
+        imp = await window.api.models.civitaiImportImages(
+          id,
+          picked,
+          civitaiBatchOpId || undefined,
+        )
       } catch (err) {
         failures.push({ id, error: errorMessage(err) || 'IPC 异常' })
         continue
@@ -359,6 +363,9 @@ export async function batchCivitaiImages() {
         failures.push({ id, error: imp?.error || '未返回结果' })
         continue
       }
+      // O8 收尾：在途单张下载被取消中止——当轮收尾，已落盘封面由下次
+      // 扫描收敛（此处不应用封面响应，避免半份结果覆盖卡片状态）
+      if (imp.canceled) break
       okModels += 1
       addedTotal += imp.added || 0
       // 封面结果就地同步（串行逐个应用；结构与 covers-store 同一约定）。
