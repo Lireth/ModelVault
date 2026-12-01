@@ -39,6 +39,8 @@ export function useMainProcessEvents() {
   let unsubscribeTransferProgress = null
   /** @type {(() => void) | null} */
   let unsubscribeImportProgress = null
+  /** @type {(() => void) | null} */
+  let unsubscribeBackupProgress = null
 
   /**
    * 目录变更自动重扫的二级防抖（主进程 3s 静默期后此处再缓冲 1s，E8）
@@ -223,6 +225,17 @@ export function useMainProcessEvents() {
         }
       },
     )
+    // 订阅备份进度事件（P3-1）：全局备份浮条读取条目级快照；
+    // finished 收尾帧置 null（与导入浮条「finally 复位」同一生命周期语义）
+    unsubscribeBackupProgress = window.api.models.onBackupProgress?.(
+      /**
+       * @param {{ stage: string, done: number, total: number,
+       *   finished?: boolean }} progress
+       */
+      (progress) => {
+        state.backupProgress = progress?.finished ? null : progress || null
+      },
+    )
   }
 
   function unsubscribeAll() {
@@ -237,6 +250,7 @@ export function useMainProcessEvents() {
     unsubscribeWatcherStopped?.()
     unsubscribeTransferProgress?.()
     unsubscribeImportProgress?.()
+    unsubscribeBackupProgress?.()
   }
   return { subscribe, unsubscribeAll }
 }

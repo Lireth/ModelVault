@@ -52,12 +52,17 @@ export const civitaiModelApi = {
   /**
    * 导入 Civitai 示例图为模型封面（images: [{url}]，仅限 Civitai CDN，
    * 单次上限 20 张），返回 { added, failed, cover, coverUrl, covers, meta }
-   * 或 { error }
+   * 或 { error } 或 { canceled }（O8：opId 取消中止在途单张下载）
    * @param {string} id 模型绝对路径
    * @param {Array<{ url: string }>} images 示例图列表
+   * @param {string} [opId=''] 取消令牌（不传为不可取消）
    */
-  civitaiImportImages: (id, images) =>
-    invokeValidated('models:civitaiImportImages', { id, images }),
+  civitaiImportImages: (id, images, opId = '') =>
+    invokeValidated('models:civitaiImportImages', {
+      id,
+      images,
+      ...(opId ? { opId } : null),
+    }),
   /**
    * 预热模型哈希（Civitai 识别加速）：详情页打开时调用，后台计算该模型
    * 的 SHA256 并写入元数据缓存，入队即返回 { ok }，不等待计算完成

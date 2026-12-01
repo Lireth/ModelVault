@@ -325,7 +325,17 @@ export function registerCivitaiHandlers() {
           return { canceled: true, added, failed }
         }
         const url = item && typeof item.url === 'string' ? item.url : ''
-        const dl = await downloadCivitaiImage(url)
+        // O8 收尾：取消信号透传到单张下载（头部等待/响应体读取即刻中止），
+        // 中止以 AbortError 上抛——已导入部分保留，响应归一为 canceled
+        let dl
+        try {
+          dl = await downloadCivitaiImage(url, signal)
+        } catch (err) {
+          if (errorName(err) === 'AbortError') {
+            return { canceled: true, added, failed }
+          }
+          throw err
+        }
         if (dl.error) {
           failed.push({ url, error: dl.error })
           continue

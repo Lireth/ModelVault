@@ -464,6 +464,52 @@ describe('Civitai 网络边界（V-06）', () => {
     expect(res.error).toContain('HTTP 404')
     expect(cancelled).toBe(true)
   })
+
+  it('downloadCivitaiImage：用户取消在头部阶段即刻中止（O8 收尾）', async () => {
+    const controller = new AbortController()
+    controller.abort()
+    vi.mocked(net.fetch).mockImplementation(async (_url, opts) => {
+      // 复刻 fetch 的 signal 短路：已中止的请求以 AbortError 拒绝
+      if (opts?.signal?.aborted) {
+        throw new DOMException('已终止', 'AbortError')
+      }
+      return new Response('', { status: 200 })
+    })
+    await expect(
+      downloadCivitaiImage(
+        'https://image.civitai.com/a.jpg',
+        controller.signal,
+      ),
+    ).rejects.toMatchObject({ name: 'AbortError' })
+  })
+
+  it('downloadCivitaiImage：响应体阶段中止原样上抛（O8 收尾）', async () => {
+    const controller = new AbortController()
+    vi.mocked(net.fetch).mockImplementation(async (_url, opts) => {
+      const signal = /** @type {AbortSignal | undefined} */ (opts?.signal)
+      return new Response(
+        new ReadableStream({
+          async pull(controller2) {
+            await new Promise((resolve) => setTimeout(resolve, 10))
+            if (signal?.aborted) {
+              controller2.error(new DOMException('已终止', 'AbortError'))
+              return
+            }
+            controller2.enqueue(new Uint8Array([1, 2, 3]))
+          },
+        }),
+        { status: 200, headers: { 'content-type': 'image/jpeg' } },
+      )
+    })
+    const pending = downloadCivitaiImage(
+      'https://image.civitai.com/a.jpg',
+      controller.signal,
+    )
+    // 首块到达后中止，触发响应体读取的中止路径（请求级 signal 传导）
+    await new Promise((resolve) => setTimeout(resolve, 40))
+    controller.abort()
+    await expect(pending).rejects.toMatchObject({ name: 'AbortError' })
+  })
 })
 
 describe('civitaiTypeToTag', () => {

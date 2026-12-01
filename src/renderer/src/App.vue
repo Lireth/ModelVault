@@ -114,6 +114,23 @@ const civitaiQueuePercent = computed(() => {
   return q.total > 0 ? Math.min(100, Math.round((q.done / q.total) * 100)) : 0
 })
 
+/** P3-1：备份进度百分比（按条目；total 未知时显示不定进度态） */
+const backupProgressPercent = computed(() => {
+  const p = state.backupProgress
+  return p && p.total > 0
+    ? Math.min(100, Math.round((p.done / p.total) * 100))
+    : 0
+})
+/** P3-1：备份浮条与导入/Civitai 浮条的同屏避让层级（均为底部居中 fixed 条） */
+const backupBarRaisedClass = computed(() => {
+  const importVisible =
+    state.importing && state.importProgress && state.importProgress.total > 0
+  const queueVisible = state.civitaiQueue.running
+  if (importVisible && queueVisible) return 'backup-raised-2'
+  if (importVisible || queueVisible) return 'backup-raised-1'
+  return ''
+})
+
 function clearSearch() {
   toolbarRef.value?.clearSearch()
 }
@@ -511,6 +528,37 @@ onUnmounted(() => {
       </button>
     </div>
 
+    <!-- P3-1：备份导出/恢复进度浮条（全局可见，条目级）：与导入/Civitai
+         浮条同屏时逐级上移避让；打包/解压不可中止，无取消按钮 -->
+    <div
+      v-if="state.backupProgress"
+      class="import-progress backup-progress-bar"
+      :class="backupBarRaisedClass"
+      role="status"
+      aria-live="polite"
+    >
+      <div class="import-progress-main">
+        <span class="import-progress-title">
+          {{
+            state.backupProgress.stage === 'restore'
+              ? '备份恢复中'
+              : '备份导出中'
+          }}
+          {{ state.backupProgress.done
+          }}<template v-if="state.backupProgress.total"
+            >/{{ state.backupProgress.total }}</template
+          >
+          项
+        </span>
+        <div class="import-progress-track">
+          <div
+            class="import-progress-fill"
+            :style="{ width: `${backupProgressPercent}%` }"
+          ></div>
+        </div>
+      </div>
+    </div>
+
     <!-- F-4 拖拽模型导入：整窗提示层（不拦截指针，drop 仍落到底层并由
          窗口级监听接管）；松开后由主进程弹出目标文件夹选择 -->
     <div v-if="dropActive" class="drop-import-mask" aria-hidden="true">
@@ -714,6 +762,15 @@ onUnmounted(() => {
 /* FEAT-9：Civitai 队列浮条与导入浮条同屏时上移避让 */
 .civitai-queue-raised {
   bottom: 88px;
+}
+
+/* P3-1：备份浮条与导入/Civitai 浮条同屏时逐级上移避让 */
+.backup-raised-1 {
+  bottom: 88px;
+}
+
+.backup-raised-2 {
+  bottom: 152px;
 }
 
 /* ---------- 拖拽导入提示层（F-4）：整窗虚线区域 + 中央提示卡 ---------- */
