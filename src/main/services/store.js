@@ -62,7 +62,13 @@ export {
   normalizeLibrarySettings,
   flushSettingsSave,
   flushSettingsSaveBounded,
+  isLibrarySettingsUnavailable,
+  markLibrarySettingsAvailable,
+  markLibrarySettingsUnavailable,
+  resetSettingsSaveRetryForTests,
   setSettingsFlushAwaitTimeoutForTests,
+  setSettingsSaveDelayForTests,
+  setSettingsSaveRetryDelayForTests,
   suppressLibrarySettingsSave,
   isRegisteredLibrary,
 } from './store-settings'

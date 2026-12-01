@@ -222,6 +222,9 @@ function scheduleSaveRetry() {
 
 /** 防抖保存：短时间内多次修改只落盘一次 */
 export function scheduleSave() {
+  // O1 fail-closed：关联存储暂不可读（I/O 读取失败）时丢弃调度——内存
+  // 快照基于空基线，落盘会用空数据覆盖磁盘上的真实 store.json
+  if (metaState.loadUnavailable) return
   // 恢复屏障窗口内不调度：定时器携带的是恢复前的旧内存（按当前激活根判定，
   // 恢复到其他库或窗口中途切库后本根保存不受影响，#152）
   if (isMetaSaveSuppressed(getCurrentRoot())) return
@@ -388,6 +391,12 @@ async function runSaveOnce(forceSnapshot) {
   const rootAtStart = getCurrentRoot()
   if (!metaState.data || !rootAtStart || isMetaSaveSuppressed(rootAtStart))
     return
+  // O1 fail-closed：暂不可读根的一切落盘（防抖/强制快照/补写）统一短路，
+  // 防止空内存快照经任何入口覆盖磁盘上的真实数据
+  if (metaState.loadUnavailable) {
+    logger.warn('关联存储暂不可读，已跳过本轮落盘（写入保护生效中）')
+    return
+  }
   if (metaState.saving) {
     // 写盘进行中又有新修改：标记待补写；若其中有强制快照请求，补写也必须快照
     metaState.pendingSave = true

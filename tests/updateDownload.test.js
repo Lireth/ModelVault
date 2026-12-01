@@ -462,6 +462,30 @@ describe('downloadUpdatePackage（下载主链路）', () => {
     })
   })
 
+  it('晋升 rename 持续失败：旧包与 .part 均保留、返回错误（O3 原子晋升）', async () => {
+    const content = Buffer.from('NEW-EXE-BYTES')
+    armPending(content.length)
+    routeFetches({
+      checksum: checksumRes(`${sha256Hex(content)}  ModelVault-9.9.9.exe`),
+      download: () => new Response(content, { status: 200 }),
+    })
+    // 旧包已存在：修复前「先 rm 旧包再 rename」会在 rename 失败时把它弄丢
+    await fsp.writeFile(TARGET, 'OLD-EXE')
+    const eperm = new Error('EPERM: operation not permitted')
+    eperm.code = 'EPERM'
+    const spy = vi.spyOn(fsp, 'rename').mockRejectedValue(eperm)
+    try {
+      const r = await downloadUpdatePackage()
+      expect(r.error).toContain('更新包准备失败')
+      // 旧包原样保留（不再先 rm）
+      await expect(fsp.readFile(TARGET, 'utf8')).resolves.toBe('OLD-EXE')
+      // .part 保留供续传重试
+      await expect(fsp.readFile(PART, 'utf8')).resolves.toBe(content.toString())
+    } finally {
+      spy.mockRestore()
+    }
+  })
+
   it('哈希不匹配：删除分片并放弃本次下载（损坏/篡改语义）', async () => {
     const content = Buffer.from('CORRUPTED')
     armPending(content.length)

@@ -3,6 +3,7 @@ import fsp from 'node:fs/promises'
 import { spawn } from 'node:child_process'
 import { app } from 'electron'
 import logger from '../logger'
+import { unrefTimeout } from '../utils'
 import {
   getDownloadedChecksum,
   getDownloadedFile,
@@ -20,6 +21,59 @@ import { errorMessage } from '../../shared/error-text'
 
 /** 拉起新实例后退出当前实例的延迟（ms），给 spawn 完成进程创建留出时间 */
 const QUIT_DELAY_MS = 500
+
+/**
+ * spawn 结果确认的宽限上限（ms，O2）：spawn 的 'spawn' 事件（进程已创建）
+ * 与 'error' 事件（创建失败）都是异步到达——两者都未在宽限窗口内到达时
+ * 按 pid 是否已分配兜底判定，保证安装流程必然收敛。
+ */
+const LAUNCH_CONFIRM_TIMEOUT_MS = 5000
+
+/**
+ * 拉起更新进程并等待结果确认（O2 启动握手）：
+ * spawn 的 error 事件异步到达——旧实现注册监听后立即安排 app.quit()，
+ * 「新 EXE 启动失败（文件被杀软隔离/路径失效）+ 旧应用已退出」会同时
+ * 发生，用户失去正在运行的实例。现在只有确认进程已创建才安排退出。
+ * @param {string} resolved 已校验的更新包绝对路径
+ * @returns {Promise<{ok: true} | {ok: false, error: string}>}
+ */
+function spawnUpdateConfirmed(resolved) {
+  return new Promise((resolve) => {
+    /** @type {import('node:child_process').ChildProcess|null} */
+    let child = null
+    try {
+      child = spawn(resolved, [`--wait-for-pid=${process.pid}`], {
+        windowsHide: true,
+        detached: true,
+        stdio: 'ignore',
+      })
+    } catch (err) {
+      resolve({ ok: false, error: errorMessage(err) })
+      return
+    }
+    let settled = false
+    /** @type {ReturnType<typeof setTimeout>|null} */
+    let graceTimer = null
+    const done = (
+      /** @type {boolean} */ ok,
+      /** @type {string} */ error = '',
+    ) => {
+      if (settled) return
+      settled = true
+      if (graceTimer) clearTimeout(graceTimer)
+      resolve(ok ? { ok: true } : { ok: false, error })
+    }
+    // 监听先于 unref：异步 error 事件必须被消费（不得演变为未捕获异常）
+    child.once('error', (err) => done(false, errorMessage(err)))
+    // 'spawn' 事件 = 进程已成功创建（Node ≥15.5）：确认后才允许退出旧实例
+    child.once('spawn', () => done(true))
+    child.unref()
+    // 宽限兜底：极少数平台未触发 'spawn' 事件时按 pid 存在判定
+    graceTimer = unrefTimeout(() => {
+      done(Boolean(child && child.pid))
+    }, LAUNCH_CONFIRM_TIMEOUT_MS)
+  })
+}
 
 /**
  * 运行更新程序：拉起新 EXE 并退出当前实例。
@@ -87,19 +141,17 @@ export async function installUpdatePackage() {
     // verifyUpdateSignature 契约：ok=false 时 error 必有值
     return { error: /** @type {string} */ (signature.error) }
   }
-  try {
-    const child = spawn(resolved, [`--wait-for-pid=${process.pid}`], {
-      windowsHide: true,
-      detached: true,
-      stdio: 'ignore',
-    })
-    child.once('error', (err) => {
-      logger.warn(`更新程序启动失败: ${err.message}`)
-    })
-    child.unref()
-  } catch (err) {
-    logger.warn(`更新程序启动失败: ${errorMessage(err)}`)
-    return { error: `启动更新程序失败: ${errorMessage(err)}` }
+  // O2 启动握手：等待 spawn 结果确认（'spawn' 事件 / 'error' 事件 / 宽限
+  // 兜底）后再决定是否退出旧实例——启动失败时保留当前应用，用户可重试或
+  // 手动运行更新包
+  const launch = await spawnUpdateConfirmed(resolved)
+  if (!launch.ok) {
+    logger.warn(
+      `更新程序启动失败（旧实例保持运行）: ${launch.error || '未知原因'}`,
+    )
+    return {
+      error: `启动更新程序失败${launch.error ? `: ${launch.error}` : ''}`,
+    }
   }
   logger.info(`已拉起更新程序（等待当前实例退出）: ${resolved}`)
   setTimeout(() => app.quit(), QUIT_DELAY_MS)

@@ -47,3 +47,17 @@ export function errorCode(err) {
   }
   return ''
 }
+
+/**
+ * 是否为「内容损坏」类异常（O1 错误分级单一来源）：
+ * JSON 解析失败等结构错误才允许走「备份后重置」的破坏性恢复路径；
+ * I/O 暂时不可读（EACCES/EBUSY/EIO 等文件级错误）不是损坏——把它当损坏
+ * 处理会备份不到任何内容（读失败即复制失败）并把可恢复的现场连同增量
+ * 日志一起清掉。判定口径：异常名为 SyntaxError（JSON.parse 原生抛出，
+ * 以及加载层对「根节点非对象」等格式错误显式标记的同名异常）。
+ * @param {unknown} err 捕获的异常
+ * @returns {boolean} 确认为内容损坏时为 true
+ */
+export function isCorruptionError(err) {
+  return errorName(err) === 'SyntaxError'
+}

@@ -58,7 +58,10 @@ parentPort.on('message', (msg) => {
     }
     parentPort.postMessage(result)
   } catch (err) {
-    parentPort.postMessage({ id: msg.id, error: err.message || String(err) })
+    // name 一并回传（O1）：JSON.parse 抛出的 SyntaxError 经结构化消息后
+    // 丢失异常名——加载层按 isCorruptionError（name === 'SyntaxError'）
+    // 区分「确认损坏」与「I/O 暂时不可读」，此处必须保留判定依据
+    parentPort.postMessage({ id: msg.id, error: err.message || String(err), name: err.name })
   }
 })
 `
@@ -122,8 +125,12 @@ function ensureWorker() {
     if (!task) return
     pending.delete(msg.id)
     clearTimeout(task.timer)
-    if (msg.error) task.reject(new Error(msg.error))
-    else if (msg.op === 'parse') task.resolve(msg.value)
+    if (msg.error) {
+      const rejected = new Error(msg.error)
+      // 保留 worker 侧异常名（O1）：SyntaxError 是加载层损坏判定的唯一依据
+      if (typeof msg.name === 'string' && msg.name) rejected.name = msg.name
+      task.reject(rejected)
+    } else if (msg.op === 'parse') task.resolve(msg.value)
     else
       task.resolve({ text: msg.text, bytes: msg.bytes, hash: msg.hash || '' })
   })

@@ -7,10 +7,13 @@
 # 产物去向：上传为 Workflow Artifact + 自动创建 GitHub Release 并附加 EXE
 # 结果通知：每步输出详细日志；构建结束写入 Job Summary；失败时输出
 #           ::error:: 注解（在 Actions 页面与检查结果中高亮显示）
+# O14 发布门禁：发布构建完整复跑 CI 同口径质量门禁（lint/格式/类型/
+#   依赖审计/覆盖率测试）后才打包，并归档 SPDX SBOM。代码签名保持可选
+#   （配置 CSC_LINK 时自动签名并校验，未配置时告警并退化为仅 SHA256 校验）
 #
 # 注意：标签版本号必须与 package.json 的 version 一致，否则构建提前失败，
 #       因为 electron-builder 产物路径由 package.json 的 version 决定。
-# 手动触发（workflow_dispatch）用于完整演练「解析 → 校验 → 打包 →
+# 手动触发（workflow_dispatch）用于完整演练「门禁 → 解析 → 校验 → 打包 →
 #       冒烟 → 归档」流程，但不会创建 GitHub Release（避免基于分支引用误发版）；
 #       版本号缺省取 package.json 的 version（#209：硬编码默认值必然随版本
 #       迭代漂移——0.1.0 默认值在 0.8.0 时代触发即失败于版本校验步），填写
@@ -51,13 +54,13 @@ jobs:
       # ---------- 1. 环境准备 ----------
 
       - name: 检出代码
-        uses: actions/checkout@v7
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
 
       # Node 口径与 ci.yml 门禁腿统一（O-6）：CI 绿即出货构建环境已逐 PR
       # 验证，消除「验证环境与发布环境行为漂移」；此前「沿用 Node 22」为
       # 历史遗留而非刻意选择。engines >=22.22.2 仍为开发者环境下限
       - name: 安装 Node.js 24
-        uses: actions/setup-node@v7
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
           node-version: '24'
           cache: npm # 缓存 npm 依赖包
@@ -66,7 +69,7 @@ jobs:
       # 指向 npmmirror，首次下载约 100MB+，缓存后大幅加速）。
       # 键随 lock 文件变化自动失效。
       - name: 缓存 Electron 二进制
-        uses: actions/cache@v6
+        uses: actions/cache@2c8a9bd7457de244a408f35966fab2fb45fda9c8 # v6.0.0
         with:
           path: |
             ~\AppData\Local\electron\Cache
@@ -128,10 +131,35 @@ jobs:
       - name: 安装依赖
         run: npm ci
 
-      # ---------- 3. 构建过程 ----------
+      # ---------- 3. 质量门禁（O14：发布构建与 CI 同口径，绿了才打包） ----------
+      # 此前发布流程仅运行单元测试：lint/类型/格式/依赖审计退化只在 PR 门禁
+      # 体现，tag 构建可能带着未过门禁的代码出货。官方发布必须完整复跑门禁。
 
-      - name: 运行单元测试
-        run: npm test
+      - name: ESLint 代码检查
+        run: npm run lint
+
+      - name: Prettier 格式检查
+        run: npm run format:check
+
+      - name: 类型检查（shared / preload / main / renderer JS）
+        run: npm run typecheck
+
+      # 供应链门禁（O14）：只审计运行时依赖（vue / fflate），high 及以上阻断；
+      # 与 ci.yml 门内审计同口径，镜像 registry 无 audit 端点，显式使用官方源
+      - name: 运行时依赖漏洞审计（high 及以上阻断）
+        shell: pwsh
+        run: |
+          npm audit --omit=dev --audit-level=high --registry=https://registry.npmjs.org
+          if ($LASTEXITCODE -ne 0) {
+            Write-Host "::error::运行时依赖存在 high 及以上漏洞，请升级或替换后重新打 tag"
+            exit 1
+          }
+
+      # 覆盖率门禁（防退化阈值）随测试执行强制生效，发布腿与 CI 阈值一致
+      - name: 运行单元测试（含覆盖率门禁）
+        run: npm run test:coverage
+
+      # ---------- 4. 构建过程 ----------
 
       - name: 编译主进程 / preload / 渲染进程
         env:
@@ -244,22 +272,29 @@ jobs:
             Write-Host "::warning::未配置 MODELVAULT_SIGNER_THUMBPRINT，应用内更新不会强制校验发布者指纹"
           }
 
+      # O14 供应链可追溯：生成 SPDX SBOM 并归档为 Workflow Artifact
+      # （npm 内置 sbom，读取 package-lock，无需额外依赖）
+      - name: 生成 SBOM（SPDX）
+        shell: bash
+        run: npm sbom --sbom-format=spdx > sbom.spdx.json
+
       # ---------- 5. 发布与产物归档 ----------
 
       - name: 上传 Workflow Artifact
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7.0.0
         with:
           name: ModelVault-${{ steps.ver.outputs.version }}
           path: |
             dist/${{ steps.ver.outputs.version }}/ModelVault-${{ steps.ver.outputs.version }}.exe
             dist/${{ steps.ver.outputs.version }}/ModelVault-${{ steps.ver.outputs.version }}.exe.sha256
+            sbom.spdx.json
           if-no-files-found: error
           retention-days: 30
 
       # 手动触发仅调试打包流程，不创建 Release，避免在分支引用上误发版
       - name: 创建 GitHub Release 并附加 EXE 与校验和
         if: github.event_name != 'workflow_dispatch'
-        uses: softprops/action-gh-release@v3
+        uses: softprops/action-gh-release@b4309332981a82ec1c5618f44dd2e27cc8bfbfda # v3.0.0
         with:
           files: |
             dist/${{ steps.ver.outputs.version }}/ModelVault-${{ steps.ver.outputs.version }}.exe

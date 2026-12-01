@@ -20,6 +20,7 @@ import {
   getModelIdsByAbsPath,
   getSettings,
   getCurrentRoot,
+  isLibrarySettingsUnavailable,
   isInRoot,
   isRegisteredLibrary,
   loadData,
@@ -29,12 +30,14 @@ import {
   reloadLibrarySettings,
   removeModelMeta,
   renameModelMeta,
+  resetSettingsSaveRetryForTests,
   resolveCover,
   saveStoreNow,
   saveStoreDeltaNow,
   setDataRoot,
   setModelMeta,
   setSettingsFlushAwaitTimeoutForTests,
+  setSettingsSaveRetryDelayForTests,
   setStoreSaveErrorListener,
   suppressLibrarySettingsSave,
   switchDataRoot,
@@ -93,6 +96,8 @@ afterEach(async () => {
     metaState.offlineRetryTimer = null
   }
   metaState.saveRetryFailures = 0
+  // O4：设置写盘重试/扣押状态一并复位，防止跨用例的迟到补写与扣押残留
+  resetSettingsSaveRetryForTests()
 })
 
 // 只清理本文件创建的临时目录：删除整个系统临时目录会连带摧毁
@@ -2244,5 +2249,193 @@ describe('引导设置路径规范化口径（#165，与 schema 同源）', () =
     const overLimit = `D:\\${'x'.repeat(1000)}`
     const res = normalizeBootstrapSettings({ modelsFolder: overLimit })
     expect(res.modelsFolder).toBe('')
+  })
+})
+
+describe('存储加载错误分级（O1 fail-closed）', () => {
+  it('store.json I/O 暂不可读：不重置不备份、保留增量日志，写入被暂停', async () => {
+    const mvDir = path.join(root, '.modelvault')
+    const storeFile = path.join(mvDir, 'store.json')
+    const journalDir = path.join(mvDir, 'journal')
+    await fs.mkdir(journalDir, { recursive: true })
+    await fs.writeFile(
+      storeFile,
+      JSON.stringify({
+        version: 1,
+        models: { 'keep.safetensors': { note: '真数据' } },
+      }),
+    )
+    await fs.writeFile(
+      path.join(journalDir, 'delta-000000000001.json'),
+      JSON.stringify({
+        seq: 1,
+        entries: [
+          { op: 'set', key: 'keep.safetensors', meta: { note: '真数据' } },
+        ],
+      }),
+    )
+    // 模拟杀软/索引器占用：readFile 以文件级错误失败（非损坏口径）
+    const eaccs = new Error('EACCES: permission denied')
+    eaccs.code = 'EACCES'
+    const spy = vi.spyOn(fs, 'readFile').mockRejectedValue(eaccs)
+    const errors = []
+    setStoreSaveErrorListener((err) => errors.push(err))
+    try {
+      await loadData()
+      spy.mockRestore()
+      expect(metaState.loadUnavailable).toBe(true)
+      expect(metaState.dataReset).toBe(true)
+      // fail-closed：任何写入口在不可读期间短路，磁盘真实数据不被覆盖
+      setModelMeta(path.join(root, 'edit.safetensors'), { note: '会话内编辑' })
+      await saveStoreNow()
+      const disk = JSON.parse(await fs.readFile(storeFile, 'utf-8'))
+      expect(disk.models['keep.safetensors'].note).toBe('真数据')
+      expect(await fs.readdir(journalDir)).toEqual(['delta-000000000001.json'])
+      // 无损坏备份产生（I/O 失败无法备份，也绝不按损坏清理现场）
+      const names = await fs.readdir(mvDir)
+      expect(names.some((n) => n.startsWith('store.json.bak-'))).toBe(false)
+      // 暂不可读对用户可见
+      expect(errors.length).toBeGreaterThan(0)
+    } finally {
+      spy.mockRestore()
+      setStoreSaveErrorListener(null)
+    }
+  })
+
+  it('store.json 内容损坏（非法 JSON）：仍走备份后重置并清空增量日志（口径不变）', async () => {
+    const mvDir = path.join(root, '.modelvault')
+    await fs.mkdir(mvDir, { recursive: true })
+    await fs.writeFile(path.join(mvDir, 'store.json'), '{corrupted')
+    await fs.mkdir(path.join(mvDir, 'journal'))
+    await fs.writeFile(
+      path.join(mvDir, 'journal', 'delta-000000000001.json'),
+      '{"seq":1,"entries":[]}',
+    )
+    await loadData()
+    expect(metaState.loadUnavailable).toBe(false)
+    expect(metaState.dataReset).toBe(true)
+    const names = await fs.readdir(mvDir)
+    expect(names.some((n) => n.startsWith('store.json.bak-'))).toBe(true)
+    await expect(fs.access(path.join(mvDir, 'journal'))).rejects.toThrow()
+  })
+
+  it('增量日志批次读取失败：文件保留、中止回放并暂停写入（区别于损坏隔离）', async () => {
+    const abs = await touchModel('r.safetensors')
+    setModelMeta(abs, { note: 'v0' })
+    await saveStoreNow()
+    // 伪造一个「读取会失败」的合法批次（seq=1）
+    const journalDir = path.join(root, '.modelvault', 'journal')
+    await fs.mkdir(journalDir, { recursive: true })
+    const batch = path.join(journalDir, 'delta-000000000001.json')
+    const relKey = path.relative(root, abs).split(path.sep).join('/')
+    await fs.writeFile(
+      batch,
+      JSON.stringify({
+        seq: 1,
+        entries: [{ op: 'set', key: relKey, meta: { note: 'delta' } }],
+      }),
+    )
+    const eio = new Error('EIO')
+    eio.code = 'EIO'
+    const realReadFile = fs.readFile.bind(fs)
+    const spy = vi
+      .spyOn(fs, 'readFile')
+      .mockImplementation(async (p, ...rest) => {
+        if (String(p) === batch) throw eio
+        return realReadFile(p, ...rest)
+      })
+    const errors = []
+    setStoreSaveErrorListener((err) => errors.push(err))
+    try {
+      await loadData()
+    } finally {
+      // 先恢复真实 fs 再做磁盘断言：断言自身的 readFile 不得命中失败 mock
+      spy.mockRestore()
+      setStoreSaveErrorListener(null)
+    }
+    // 批次文件保留（绝不因读取失败被隔离删除）
+    expect(await fs.readFile(batch, 'utf-8')).toContain('delta')
+    expect(metaState.loadUnavailable).toBe(true)
+    // 回放中止：代际未被失败批次之后的任何内容抬升
+    expect(metaState.journalSeq).toBe(0)
+    expect(errors.length).toBeGreaterThan(0)
+  })
+})
+
+describe('设置写盘重试与不可读扣押（O1/O4）', () => {
+  it('库设置 I/O 暂不可读：不备份不重置，该根写盘被扣押，恢复加载后归还补写', async () => {
+    setSettingsSaveDelayForTests(0)
+    const libSettingsFile = path.join(root, '.modelvault', 'settings.json')
+    await fs.mkdir(path.dirname(libSettingsFile), { recursive: true })
+    await fs.writeFile(libSettingsFile, JSON.stringify({ theme: 'dark' }))
+    const eaccs = new Error('EACCES')
+    eaccs.code = 'EACCES'
+    const realReadFile = fs.readFile.bind(fs)
+    const spy = vi
+      .spyOn(fs, 'readFile')
+      .mockImplementation(async (p, ...rest) => {
+        if (String(p) === libSettingsFile) throw eaccs
+        return realReadFile(p, ...rest)
+      })
+    const errors = []
+    setStoreSaveErrorListener((err) => errors.push(err))
+    try {
+      await reloadLibrarySettings(root)
+      spy.mockRestore()
+      // 内存回退默认值且该根进入扣押（O1）
+      expect(getSettings().theme).toBe('system')
+      expect(isLibrarySettingsUnavailable(root)).toBe(true)
+      expect(errors.length).toBeGreaterThan(0)
+      // 扣押：设置更新不落盘，磁盘真实文件保持原样
+      await updateSettings({ theme: 'light' })
+      await flushSettingsSave()
+      expect(
+        JSON.parse(await fs.readFile(libSettingsFile, 'utf-8')).theme,
+      ).toBe('dark')
+      // 修复后重新加载：解除扣押，扣押快照归还队列并补写
+      await reloadLibrarySettings(root)
+      expect(isLibrarySettingsUnavailable(root)).toBe(false)
+      await flushSettingsSave()
+      expect(
+        JSON.parse(await fs.readFile(libSettingsFile, 'utf-8')).theme,
+      ).toBe('light')
+    } finally {
+      spy.mockRestore()
+      setStoreSaveErrorListener(null)
+    }
+  })
+
+  it('设置写盘失败后按退避自动重试，恢复后补写成功（O4）', async () => {
+    setSettingsSaveRetryDelayForTests(50)
+    const libSettingsFile = path.join(root, '.modelvault', 'settings.json')
+    await fs.mkdir(path.dirname(libSettingsFile), { recursive: true })
+    // 目标位置被目录占用：首次写盘必然失败（杀软/索引器占用的确定性模拟）
+    await fs.mkdir(libSettingsFile, { recursive: true })
+    const errors = []
+    setStoreSaveErrorListener((err) => errors.push(err))
+    try {
+      await updateSettings({ theme: 'light' })
+      await flushSettingsSave()
+      expect(errors).toHaveLength(1)
+      // 占位目录移除（占用释放），等退避重试自动补写
+      await fs.rm(libSettingsFile, { recursive: true, force: true })
+      let written = false
+      for (let i = 0; i < 200 && !written; i++) {
+        written = await fs.access(libSettingsFile).then(
+          () => true,
+          () => false,
+        )
+        if (!written) await new Promise((r) => setTimeout(r, 10))
+      }
+      expect(written).toBe(true)
+      expect(
+        JSON.parse(await fs.readFile(libSettingsFile, 'utf-8')).theme,
+      ).toBe('light')
+      // 重试成功后不再追加失败通知
+      expect(errors).toHaveLength(1)
+    } finally {
+      setStoreSaveErrorListener(null)
+      setSettingsSaveRetryDelayForTests(10000)
+    }
   })
 })

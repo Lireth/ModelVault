@@ -4,7 +4,12 @@ import { app } from 'electron'
 import logger from '../logger'
 import { atomicWriteFile } from './atomic-write'
 import { notifyStoreSaveError } from './store-events'
-import { isSettledWithin, samePathIgnoreCase, unrefTimeout } from '../utils'
+import {
+  backoffMs,
+  isSettledWithin,
+  samePathIgnoreCase,
+  unrefTimeout,
+} from '../utils'
 import { SETTINGS_FILE, getLibSettingsFilePath } from './store-paths'
 import { errorCode } from '../../shared/error-text'
 
@@ -73,7 +78,7 @@ const pendingLibrarySaves = []
 let settingsSaveTimer = null
 let firstPendingAt = 0
 
-/** 是否仍有未入队的待写快照 */
+/** 是否仍有未入队的待写快照（扣押中的条目不计入——flush 等待不得被其卡死） */
 function hasPendingSettingsSaves() {
   return pendingBootstrapSnapshot !== null || pendingLibrarySaves.length > 0
 }
@@ -92,6 +97,225 @@ function scheduleSettingsSaveFlush() {
     settingsSaveTimer = null
     flushPendingSettingsSaves()
   }, delay)
+}
+
+/* ---------------- 写盘失败自动重试与不可读扣押（O1/O4） ----------------
+ * 与元数据侧（store-meta-persist OPT-15）同一风险模型：
+ * - 杀毒/索引器占用（EPERM/EBUSY）等瞬时故障与库目录暂时离线同属
+ *   「暂时不可写」，失败快照按指数退避自动补写（10s 起，封顶 5 分钟，
+ *   连续超限后暂停），成功后计数归零；
+ * - 重试只补写「最后一次失败」的快照；期间任何更新入队（防抖冲刷）即
+ *   视为更新快照胜出，作废旧重试——绝不把旧值写回覆盖新值；
+ * - 库设置加载暂不可读（O1）时该根进入扣押：待写快照从 flush 队列摘出
+ *   挂起（不计入 flush 等待），加载成功解除扣押时归还队列补写。
+ */
+
+/** 写盘异常自动重试的起始间隔（ms）与退避上限 */
+const SETTINGS_SAVE_RETRY_BASE_MS = 10000
+const SETTINGS_SAVE_RETRY_MAX_MS = 5 * 60 * 1000
+/** 写盘异常连续失败自动重试上限：超过后暂停（修改保留在内存） */
+const SETTINGS_SAVE_RETRY_MAX_FAILURES = 6
+
+/** 重试基准间隔（测试可注入缩小；生产代码严禁调用注入器） */
+let settingsRetryBaseMs = SETTINGS_SAVE_RETRY_BASE_MS
+
+/**
+ * 注入设置写盘重试基准间隔（指数退避由此起算；仅供单元测试使用）
+ * @param {number} ms 毫秒
+ */
+export function setSettingsSaveRetryDelayForTests(ms) {
+  settingsRetryBaseMs =
+    Number.isFinite(ms) && ms >= 0 ? ms : SETTINGS_SAVE_RETRY_BASE_MS
+}
+
+/** @typedef {{kind: 'bootstrap', snapshot: string} | {kind: 'library', root: string, snapshot: string}} RetryEntry */
+
+/** 待重试的引导层/库层失败快照（各留最新一份，后到的失败覆盖前者） */
+/** @type {RetryEntry|null} */
+let bootstrapRetryPending = null
+/** @type {RetryEntry|null} */
+let libraryRetryPending = null
+/** 重试定时器（两层共用一个，unref 不阻止退出） */
+/** @type {ReturnType<typeof setTimeout> | null} */
+let settingsRetryTimer = null
+/** 连续失败计数（两层共享；任一成功归零） */
+let settingsRetryFailures = 0
+
+/** 库设置暂不可读的根目录集合（小写；O1 加载失败登记，加载成功解除） */
+const unavailableSettingRoots = new Set()
+/** 扣押中的库设置待写快照（该根暂不可读期间不入 flush 队列） */
+/** @type {Array<{root: string, snapshot: string}>} */
+const blockedLibrarySaves = []
+
+/**
+ * 该根的库设置是否处于「暂不可读」扣押态（O1）
+ * @param {string} root 库根目录
+ */
+export function isLibrarySettingsUnavailable(root) {
+  return (
+    typeof root === 'string' && unavailableSettingRoots.has(root.toLowerCase())
+  )
+}
+
+/**
+ * 登记库设置暂不可读（O1 加载失败时调用）：扣押该根的待写快照与在途重试，
+ * 防止以默认值派生的快照在磁盘恢复后覆盖真实 settings.json。
+ * @param {string} root 库根目录
+ */
+export function markLibrarySettingsUnavailable(root) {
+  if (typeof root !== 'string' || !root) return
+  unavailableSettingRoots.add(root.toLowerCase())
+  // 防抖队列中的该根快照转入扣押
+  for (let i = pendingLibrarySaves.length - 1; i >= 0; i--) {
+    const save = /** @type {{root: string, snapshot: string}} */ (
+      pendingLibrarySaves[i]
+    )
+    if (samePathIgnoreCase(save.root, root)) {
+      pendingLibrarySaves.splice(i, 1)
+      blockedLibrarySaves.push(save)
+    }
+  }
+  // 在途重试同样转入扣押
+  if (
+    libraryRetryPending?.kind === 'library' &&
+    samePathIgnoreCase(libraryRetryPending.root, root)
+  ) {
+    blockedLibrarySaves.push({
+      root: libraryRetryPending.root,
+      snapshot: libraryRetryPending.snapshot,
+    })
+    libraryRetryPending = null
+  }
+}
+
+/**
+ * 解除库设置暂不可读（O1 加载成功时调用）：归还扣押快照到防抖队列并安排
+ * 一次冲刷——磁盘已确认可读，写回安全。
+ * @param {string} root 库根目录
+ */
+export function markLibrarySettingsAvailable(root) {
+  if (typeof root !== 'string' || !root) return
+  if (!unavailableSettingRoots.delete(root.toLowerCase())) return
+  const restored = []
+  for (let i = blockedLibrarySaves.length - 1; i >= 0; i--) {
+    const save = /** @type {{root: string, snapshot: string}|undefined} */ (
+      blockedLibrarySaves[i]
+    )
+    if (!save) continue
+    if (samePathIgnoreCase(save.root, root)) {
+      blockedLibrarySaves.splice(i, 1)
+      restored.push(save)
+    }
+  }
+  if (restored.length > 0) {
+    logger.info(
+      `库设置恢复可读，归还扣押的待写快照 ${restored.length} 条: ${root}`,
+    )
+    pendingLibrarySaves.push(...restored)
+    scheduleSettingsSaveFlush()
+  }
+}
+
+/**
+ * 安排一次失败快照的重试（指数退避；两层共用单定时器，重复失败只更新
+ * 各自的待重试快照并保持最早计划）。
+ * @param {RetryEntry} entry 失败的写盘条目
+ */
+function scheduleSettingsRetry(entry) {
+  settingsRetryFailures += 1
+  if (settingsRetryFailures === SETTINGS_SAVE_RETRY_MAX_FAILURES + 1) {
+    logger.warn(
+      `设置写盘连续失败 ${SETTINGS_SAVE_RETRY_MAX_FAILURES} 次，已暂停自动重试（修改保留在内存，再次修改设置或重启后仍会尝试）`,
+    )
+  }
+  if (settingsRetryFailures > SETTINGS_SAVE_RETRY_MAX_FAILURES) {
+    if (entry.kind === 'bootstrap') bootstrapRetryPending = null
+    else libraryRetryPending = null
+    return
+  }
+  if (entry.kind === 'bootstrap') bootstrapRetryPending = entry
+  else libraryRetryPending = entry
+  if (settingsRetryTimer) return
+  const delay = backoffMs(
+    settingsRetryBaseMs,
+    settingsRetryFailures,
+    SETTINGS_SAVE_RETRY_MAX_MS,
+  )
+  settingsRetryTimer = unrefTimeout(() => {
+    settingsRetryTimer = null
+    flushSettingsRetry()
+  }, delay)
+}
+
+/**
+ * 重试到期：把各层待重试快照重新入队写盘链（绕过防抖，直接入链）。
+ * 扣押中的根不入链（快照转扣押保留）；恢复抑制窗口内的丢弃（与既有
+ * queueLibrarySave 同一口径——恢复副本不得被旧快照覆盖）。
+ */
+function flushSettingsRetry() {
+  const bootstrap = bootstrapRetryPending
+  bootstrapRetryPending = null
+  if (bootstrap) {
+    observeSaveOutcome(bootstrap, enqueueBootstrapWrite(bootstrap.snapshot))
+  }
+  const library = libraryRetryPending
+  libraryRetryPending = null
+  if (library && library.kind === 'library') {
+    if (isLibrarySaveSuppressed(library.root)) return
+    if (isLibrarySettingsUnavailable(library.root)) {
+      // 该根已被扣押（O1）：转扣押保留，解除后随归还流程补写
+      blockedLibrarySaves.push({
+        root: library.root,
+        snapshot: library.snapshot,
+      })
+      return
+    }
+    observeSaveOutcome(
+      library,
+      enqueueLibraryWrite(library.root, library.snapshot),
+    )
+  }
+}
+
+/**
+ * 观察一次写盘结果（替代裸 notifySaveFailure）：
+ * 成功 → 连续失败计数归零并清掉对应层的待重试快照（数据已在磁盘，
+ * 旧失败快照不得再补写）；失败 → 通知用户并安排指数退避重试。
+ * @param {RetryEntry} entry 本次写盘条目
+ * @param {Promise<unknown>} task 写盘任务
+ */
+function observeSaveOutcome(entry, task) {
+  task.then(
+    () => {
+      settingsRetryFailures = 0
+      if (entry.kind === 'bootstrap') bootstrapRetryPending = null
+      else if (
+        libraryRetryPending?.kind === 'library' &&
+        samePathIgnoreCase(libraryRetryPending.root, entry.root)
+      ) {
+        libraryRetryPending = null
+      }
+    },
+    (err) => {
+      scheduleSettingsRetry(entry)
+      notifyStoreSaveError(
+        Object.assign(new Error(`设置保存失败: ${err.message}`)),
+      )
+    },
+  )
+}
+
+/** 重置重试与扣押状态（仅供单元测试隔离使用；生产代码严禁调用） */
+export function resetSettingsSaveRetryForTests() {
+  if (settingsRetryTimer) {
+    clearTimeout(settingsRetryTimer)
+    settingsRetryTimer = null
+  }
+  bootstrapRetryPending = null
+  libraryRetryPending = null
+  settingsRetryFailures = 0
+  unavailableSettingRoots.clear()
+  blockedLibrarySaves.length = 0
 }
 
 /**
@@ -136,11 +360,16 @@ export function suppressLibrarySettingsSave(root) {
 
 /**
  * 登记一份待落盘的库层快照（root 随条目走，跨库保持先后顺序）。
+ * 扣押中的根（O1 暂不可读）不入防抖队列，直接转扣押保留。
  * @param {string} root 目标库根目录
  * @param {string} snapshot 已序列化的设置 JSON
  */
 export function queueLibrarySave(root, snapshot) {
   if (isLibrarySaveSuppressed(root)) return
+  if (isLibrarySettingsUnavailable(root)) {
+    blockedLibrarySaves.push({ root, snapshot })
+    return
+  }
   pendingLibrarySaves.push({ root, snapshot })
   scheduleSettingsSaveFlush()
 }
@@ -155,7 +384,12 @@ function flushPendingSettingsSaves() {
   const bootstrapSnapshot = pendingBootstrapSnapshot
   pendingBootstrapSnapshot = null
   if (bootstrapSnapshot) {
-    notifySaveFailure(enqueueBootstrapWrite(bootstrapSnapshot))
+    // O4：新的入队即「更新快照胜出」——同层在途旧重试作废
+    bootstrapRetryPending = null
+    observeSaveOutcome(
+      { kind: 'bootstrap', snapshot: bootstrapSnapshot },
+      enqueueBootstrapWrite(bootstrapSnapshot),
+    )
   }
   const librarySaves = pendingLibrarySaves.splice(0)
   if (librarySaves.length > 0) {
@@ -172,21 +406,24 @@ function flushPendingSettingsSaves() {
       else latestByRoot.set(key, { root: save.root, snapshot: save.snapshot })
     }
     for (const { root, snapshot } of latestByRoot.values()) {
-      notifySaveFailure(enqueueLibraryWrite(root, snapshot))
+      // O1：扣押中的根不入链——快照转扣押保留，解除后归还补写
+      if (isLibrarySettingsUnavailable(root)) {
+        blockedLibrarySaves.push({ root, snapshot })
+        continue
+      }
+      // O4：该根新的入队即「更新快照胜出」，作废同根在途旧重试
+      if (
+        libraryRetryPending?.kind === 'library' &&
+        samePathIgnoreCase(libraryRetryPending.root, root)
+      ) {
+        libraryRetryPending = null
+      }
+      observeSaveOutcome(
+        { kind: 'library', root, snapshot },
+        enqueueLibraryWrite(root, snapshot),
+      )
     }
   }
-}
-
-/**
- * 写失败经监听器通知渲染进程（C7）——防抖路径无调用方等待，通知随任务挂接
- * @param {Promise<unknown>} task 写盘任务
- */
-function notifySaveFailure(task) {
-  task.catch((err) => {
-    notifyStoreSaveError(
-      Object.assign(new Error(`设置保存失败: ${err.message}`)),
-    )
-  })
 }
 
 /**

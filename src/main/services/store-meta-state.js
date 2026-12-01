@@ -67,6 +67,13 @@ export const metaState = {
   saveSuppressedRoot: '',
   /** 元数据是否因损坏被重置（为 true 时应跳过孤儿封面清理，避免误删） */
   dataReset: false,
+  /**
+   * 关联存储暂不可读（O1 fail-closed）：store.json 存在但 I/O 读取失败
+   * （EACCES/EBUSY/EIO 等）时置位——这不属于损坏，绝不重置、绝不删除
+   * 增量日志；本根写盘整体暂停，防止空内存快照覆盖磁盘上的真实数据。
+   * 重新加载成功（loadData）即复位。
+   */
+  loadUnavailable: false,
 }
 
 /**
