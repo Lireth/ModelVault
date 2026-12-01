@@ -20,7 +20,7 @@ import { normalizeLibraryRoots } from './library-overview'
 import { errorMessage } from '../../shared/error-text'
 
 /**
- * 诊断包导出（FN-05）：
+ * 诊断包导出（FN-05，O15 隐私脱敏）：
  *
  * 支持反馈场景需要同时具备「版本环境 + 设置 + 库状态 + 缓存体积 + 日志」，
  * 此前用户只能手动打开日志目录与复制版本号，信息经常不完整。本模块以
@@ -28,12 +28,15 @@ import { errorMessage } from '../../shared/error-text'
  * - 不改动关联存储、不触发扫描、不获取维护锁——诊断可在任意时刻发起；
  * - 日志只取最近若干天、每个文件截取尾部，控制诊断包体积；
  * - 目录体积统计设有文件数与深度上限，避免异常缓存目录拖慢导出；
- * - zip 先写临时文件再原子改名，失败不留半成品。
+ * - zip 先写临时文件再原子改名，失败不留半成品；
+ * - O15：导出前经原生对话框三选（脱敏 / 完整 / 取消）——脱敏导出将
+ *   模型库绝对路径、用户目录与用户名替换为占位符（报告与日志正文一并
+ *   处理），排障所需的版本/计数/结构信息完整保留；完整导出保持原文。
  */
 
 /** 诊断包格式与版本（后续字段变更时递增，便于支持侧识别） */
 const DIAGNOSTICS_FORMAT = 'modelvault-diagnostics'
-const DIAGNOSTICS_VERSION = 1
+const DIAGNOSTICS_VERSION = 2
 
 /** 日志最多包含最近几天的文件 */
 const MAX_LOG_FILES = 3
@@ -266,10 +269,134 @@ async function collectDiagnosticsReport() {
     maintenance: getMaintenanceState(),
     privacy: {
       note:
-        '诊断包含本机路径、模型数量/体积与最近日志；分享前请确认接受范围。' +
+        '诊断包含版本环境、设置摘要、模型数量/体积与最近日志。' +
+        '导出时可选「脱敏导出」：模型库路径、用户目录与用户名会被替换为占位符。' +
         '不包含模型文件内容与封面图片。',
     },
   }
+}
+
+/* ---------------- O15 脱敏（纯函数，便于单测） ---------------- */
+
+/** 库路径的脱敏占位符 */
+const REDACT_LIBRARY = '<library>'
+/** 用户主目录的脱敏占位符 */
+const REDACT_HOME = '<home>'
+/** 用户名的脱敏占位符（正则兜底 C:\Users\<name> 形态） */
+const REDACT_USER = '<user>'
+
+/**
+ * 正则元字符转义（路径含 \ 等特殊字符）
+ * @param {string} text 原文
+ */
+function escapeRegExp(text) {
+  return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+}
+
+/**
+ * 从诊断报告中收集需要脱敏的路径基准（模型库根/激活库/设置中的库清单）
+ * @param {Record<string, any>} report collectDiagnosticsReport 的结果
+ * @returns {string[]} 非空绝对路径列表
+ */
+export function collectSensitivePaths(report) {
+  const paths = []
+  if (typeof report?.activeLibrary === 'string' && report.activeLibrary) {
+    paths.push(report.activeLibrary)
+  }
+  if (Array.isArray(report?.libraries)) {
+    for (const lib of report.libraries) {
+      if (lib && typeof lib.root === 'string' && lib.root) paths.push(lib.root)
+    }
+  }
+  const settings = report?.settings
+  if (settings) {
+    if (typeof settings.modelsFolder === 'string' && settings.modelsFolder) {
+      paths.push(settings.modelsFolder)
+    }
+    if (Array.isArray(settings.modelsFolders)) {
+      for (const folder of settings.modelsFolders) {
+        if (typeof folder === 'string' && folder) paths.push(folder)
+      }
+    }
+  }
+  return [...new Set(paths)]
+}
+
+/**
+ * 构建脱敏替换表（O15）：
+ * 依次为：各模型库根目录（最长最具体优先）→ 用户主目录 → 用户名兜底
+ * （/Users/<name> 形态，覆盖日志中残存的其它用户路径）。
+ * @param {Record<string, any>} report 诊断报告
+ * @param {string} homeDir 用户主目录
+ * @returns {Array<{re: RegExp, to: string}>}
+ */
+export function buildPathReplacements(report, homeDir) {
+  const rules = []
+  for (const p of collectSensitivePaths(report)) {
+    rules.push({ re: new RegExp(escapeRegExp(p), 'gi'), to: REDACT_LIBRARY })
+  }
+  if (homeDir) {
+    rules.push({ re: new RegExp(escapeRegExp(homeDir), 'gi'), to: REDACT_HOME })
+  }
+  // 用户名兜底：日志中可能残存主目录之外的同名用户路径（大小写不敏感）
+  rules.push({
+    re: /[/\\]Users[/\\][^\\/"':|<>?*\s]+/gi,
+    to: REDACT_USER,
+  })
+  return rules
+}
+
+/**
+ * 对任意文本应用脱敏替换（O15，日志正文用）
+ * @param {string} text 原文
+ * @param {Array<{re: RegExp, to: string}>} rules buildPathReplacements 结果
+ * @returns {string} 脱敏后的文本
+ */
+export function redactText(text, rules) {
+  let out = String(text ?? '')
+  for (const rule of rules) out = out.replace(rule.re, rule.to)
+  return out
+}
+
+/**
+ * 对诊断报告应用脱敏（O15）：路径字段替换为占位符；库名（basename）、
+ * 各类计数、版本环境与缓存体积等排障所需结构完整保留。
+ * @param {Record<string, any>} report 诊断报告
+ * @param {Array<{re: RegExp, to: string}>} [rules] 日志正文的替换表（复用）
+ * @returns {Record<string, any>} 深拷贝后的脱敏报告
+ */
+export function redactDiagnosticsReport(report, rules = []) {
+  const clone = JSON.parse(JSON.stringify(report))
+  if (clone.activeLibrary) clone.activeLibrary = REDACT_LIBRARY
+  if (Array.isArray(clone.libraries)) {
+    for (const lib of clone.libraries) {
+      if (lib && typeof lib.root === 'string' && lib.root) {
+        lib.root = REDACT_LIBRARY
+      }
+    }
+  }
+  if (clone.settings && typeof clone.settings === 'object') {
+    if (clone.settings.modelsFolder) {
+      clone.settings.modelsFolder = REDACT_LIBRARY
+    }
+    if (Array.isArray(clone.settings.modelsFolders)) {
+      clone.settings.modelsFolders = clone.settings.modelsFolders.map(
+        () => REDACT_LIBRARY,
+      )
+    }
+  }
+  if (
+    clone.maintenance &&
+    typeof clone.maintenance.root === 'string' &&
+    clone.maintenance.root
+  ) {
+    clone.maintenance.root = REDACT_LIBRARY
+  }
+  // 纵深兜底：报告中的长文本字段（诊断注释等）走同一替换表
+  if (rules.length > 0 && typeof clone.privacy?.note === 'string') {
+    clone.privacy.note = redactText(clone.privacy.note, rules)
+  }
+  return clone
 }
 
 /**
@@ -288,8 +415,11 @@ const DIAGNOSTICS_JSON_ENTRY = 'diagnostics.json'
 
 /**
  * 导出诊断包：弹出保存对话框，聚合报告与最近日志打包为 zip。
+ * O15：导出前经原生对话框选择「脱敏导出 / 完整导出 / 取消」——脱敏将
+ * 模型库路径、用户目录与用户名替换为占位符（报告与日志正文一并处理）。
  * @param {import('electron').BrowserWindow | null} win 父窗口
- * @returns {Promise<{ok: true, path: string, sizeBytes: number, logs: number}
+ * @returns {Promise<{ok: true, path: string, sizeBytes: number, logs: number,
+ *   redacted?: boolean}
  *   | {canceled: true} | {error: string}>}
  */
 export async function exportDiagnostics(win) {
@@ -302,6 +432,31 @@ export async function exportDiagnostics(win) {
     logger.warn(`诊断信息收集失败: ${errorMessage(err)}`)
     return { error: `诊断信息收集失败: ${errorMessage(err)}` }
   }
+
+  // O15 隐私选择（win 为 null 时按无父窗口弹出，与保存对话框同口径）：
+  // 默认聚焦「脱敏导出」，取消不触发保存对话框
+  const choice = await dialog.showMessageBox(
+    /** @type {import('electron').BrowserWindow} */ (win),
+    {
+      type: 'question',
+      title: '导出诊断包',
+      message: '选择诊断包的隐私级别',
+      detail:
+        '诊断包包含版本环境、设置摘要、库状态与最近日志。\n' +
+        '「脱敏导出」会隐藏模型库路径、用户目录与用户名（报告与日志一并处理），排障通常只需脱敏版本。',
+      buttons: ['脱敏导出', '完整导出', '取消'],
+      defaultId: 0,
+      cancelId: 2,
+      noLink: true,
+    },
+  )
+  if (choice.response === 2) return { canceled: true }
+  const redacted = choice.response === 0
+  const rules = redacted ? buildPathReplacements(report, os.homedir()) : []
+  const finalReport = redacted ? redactDiagnosticsReport(report, rules) : report
+  const finalLogs = redacted
+    ? logs.map((log) => ({ ...log, text: redactText(log.text, rules) }))
+    : logs
 
   const date = new Date().toISOString().slice(0, 10)
   // win 可为 null（fromWebContents 无对应窗口）：Electron 运行期将 null 视为
@@ -318,9 +473,9 @@ export async function exportDiagnostics(win) {
 
   /** @type {Record<string, Uint8Array>} */
   const files = {
-    [DIAGNOSTICS_JSON_ENTRY]: strToU8(JSON.stringify(report, null, 2)),
+    [DIAGNOSTICS_JSON_ENTRY]: strToU8(JSON.stringify(finalReport, null, 2)),
   }
-  for (const log of logs) {
+  for (const log of finalLogs) {
     files[`logs/${log.name}`] = strToU8(log.text)
   }
 
@@ -336,9 +491,15 @@ export async function exportDiagnostics(win) {
     await renameReplacing(tmp, target)
     const stat = await fs.stat(target)
     logger.info(
-      `诊断包已导出: ${target}（${logs.length} 个日志 / ${stat.size} 字节）`,
+      `诊断包已导出（${redacted ? '脱敏' : '完整'}）: ${target}（${logs.length} 个日志 / ${stat.size} 字节）`,
     )
-    return { ok: true, path: target, sizeBytes: stat.size, logs: logs.length }
+    return {
+      ok: true,
+      path: target,
+      sizeBytes: stat.size,
+      logs: logs.length,
+      ...(redacted ? { redacted: true } : {}),
+    }
   } catch (err) {
     await fs.rm(tmp, { force: true }).catch(() => {})
     logger.warn(`诊断包导出失败: ${errorMessage(err)}`)

@@ -29,6 +29,7 @@ import {
   saveStoreNow,
   scheduleSave,
 } from './store-meta-persist'
+import { notifyStoreSaveError } from './store-events'
 import { markDirty, metaState } from './store-meta-state'
 import {
   COVERS_DIR,
@@ -41,7 +42,11 @@ import {
   setDataRoot,
   toRelKey,
 } from './store-paths'
-import { errorCode, errorMessage } from '../../shared/error-text'
+import {
+  errorCode,
+  errorMessage,
+  isCorruptionError,
+} from '../../shared/error-text'
 
 /**
  * 关联存储（C2 自 store.js 拆出；O1 二次拆分为五个模块）：
@@ -67,6 +72,8 @@ export async function loadData() {
   // 根目录可用性缓存可能来自旧根/重载前的状态，加载时重置一次
   metaState.rootProbe = { root: null, at: 0 }
   metaState.dataReset = false
+  // O1：上一根的「暂不可读」状态不延续到本次加载（成功即复位，见 catch 分支）
+  metaState.loadUnavailable = false
   metaState.dirtyKeys = new Set()
   metaState.journalSeq = 0
   metaState.journalEntryCount = 0
@@ -100,6 +107,23 @@ export async function loadData() {
       metaState.data = { version: 1, models: {} }
       await loadJournal(0)
       await migrateLegacyData()
+    } else if (!isCorruptionError(err)) {
+      // O1 fail-closed（I/O 暂时不可读 ≠ 损坏）：EACCES/EBUSY/EIO 等文件级
+      // 失败时不重置、不备份（读不到也无法复制）、不删除增量日志——把可
+      // 恢复的现场当作损坏处理会连同未合并 delta 一起清掉。此处以空数据
+      // 进入会话并置位 loadUnavailable：写盘链暂停，防止空内存快照在后续
+      // 保存中覆盖磁盘上的真实 store.json；修复磁盘后重新打开模型库自愈
+      metaState.data = { version: 1, models: {} }
+      metaState.dataReset = true
+      metaState.loadUnavailable = true
+      logger.error(
+        `关联存储暂不可读（非损坏，已保留文件与增量日志并暂停本根写入）: ${file} ${errorMessage(err)}`,
+      )
+      notifyStoreSaveError(
+        new Error(
+          `关联存储暂不可读，已暂停写入以保护现有数据（${errorMessage(err)}）；修复磁盘后重新打开模型库即可恢复`,
+        ),
+      )
     } else {
       metaState.data = { version: 1, models: {} }
       metaState.dataReset = true

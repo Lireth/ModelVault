@@ -15,7 +15,9 @@ import { fakeUserData } from './setup'
  * - 安装前签名复核失败：拒绝（覆盖「下载后文件被替换」窗口）；
  * - 成功：spawn 直接传参（不经 shell）携带 --wait-for-pid=<pid>、
  *   detached+unref 不阻塞退出，500ms 后才 app.quit；
- * - spawn 同步抛错：错误文案返回、不安排退出；子进程 error 事件仅记日志。
+ * - O2 启动握手：确认 'spawn' 事件（进程已创建）后才安排退出——spawn
+ *   同步抛错与异步 error（进程未创建）均返回失败文案且不安排退出；
+ *   'spawn' 之后的迟到 error 事件仅被消费，不影响已确认的成功结果。
  * update-download/update-verify 以模块桩隔离（安装模块只消费其导出）。
  */
 
@@ -55,10 +57,39 @@ import {
 import { verifyUpdateSignature } from '../src/main/services/update-verify'
 import { installUpdatePackage } from '../src/main/services/update-install'
 
-/** 构造 detached 子进程桩（unref + error 事件面） */
+/**
+ * 构造 detached 子进程桩（unref + spawn/error 事件面；pid 模拟真实分配）。
+ * 'spawn' 事件在实现注册 once('spawn') 监听后的下一个微任务触发——与真实
+ * Node 的「进程创建成功后异步回调」时序一致，且不依赖测试的推进时机。
+ */
 function fakeChild() {
   const child = new EventEmitter()
   child.unref = vi.fn()
+  child.pid = 424242
+  const once = child.once.bind(child)
+  child.once = (event, listener) => {
+    const ret = once(event, listener)
+    if (event === 'spawn') queueMicrotask(() => child.emit('spawn'))
+    return ret
+  }
+  return child
+}
+
+/**
+ * 构造「进程创建失败」子进程桩（O2 握手失败路径）：
+ * 实现注册 once('error') 监听后的下一个宏任务触发 error——监听必然已
+ * 就位（同步注册），事件不会成为无监听的未捕获异常。
+ * @param {Error} err spawn 失败原因
+ */
+function failingChild(err) {
+  const child = new EventEmitter()
+  child.unref = vi.fn()
+  const once = child.once.bind(child)
+  child.once = (event, listener) => {
+    const ret = once(event, listener)
+    if (event === 'error') setTimeout(() => child.emit('error', err), 0)
+    return ret
+  }
   return child
 }
 
@@ -186,6 +217,15 @@ describe('installUpdatePackage（成功链与退出时序）', () => {
     })
     const r = await installUpdatePackage()
     expect(r.error).toContain('启动更新程序失败')
+    expect(app.quit).not.toHaveBeenCalled()
+  })
+
+  it('spawn 异步 error（进程未创建，O2 握手）：返回失败且不安排退出，旧实例保持运行', async () => {
+    const child = failingChild(new Error('EACCES: launch blocked'))
+    vi.mocked(spawn).mockReturnValue(child)
+    const r = await installUpdatePackage()
+    expect(r.error).toContain('启动更新程序失败')
+    expect(r.error).toContain('EACCES')
     expect(app.quit).not.toHaveBeenCalled()
   })
 

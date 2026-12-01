@@ -29,7 +29,7 @@ import logger from '../src/main/logger'
  */
 
 const { dialogMock, userData } = vi.hoisted(() => ({
-  dialogMock: { showSaveDialog: vi.fn() },
+  dialogMock: { showSaveDialog: vi.fn(), showMessageBox: vi.fn() },
   // 临时用户数据目录（logger/getSettings 的落点；由本文件清理）
   userData: `${process.env.TEMP || process.env.TMPDIR || '/tmp'}/modelvault-diag-ud-${process.pid}-${Date.now()}`,
 }))
@@ -89,6 +89,12 @@ afterAll(async () => {
 })
 
 describe('exportDiagnostics（诊断包导出，#169）', () => {
+  beforeEach(() => {
+    // O15 隐私选择默认走「完整导出」：既有断言行为保持不变
+    dialogMock.showMessageBox.mockReset()
+    dialogMock.showMessageBox.mockResolvedValue({ response: 1 })
+  })
+
   it('目标已存在时经 renameReplacing 原子替换为完整新包，无 tmp 残留', async () => {
     const target = path.join(mkTmp('modelvault-diag-out-'), 'diag.zip')
     await fsp.writeFile(target, 'OLD-PACK')
@@ -151,5 +157,65 @@ describe('exportDiagnostics（诊断包导出，#169）', () => {
 
     expect(res).toEqual({ canceled: true })
     expect(fs.readdirSync(outDir)).toEqual([])
+  })
+
+  it('取消隐私选择（response=2）时不触发保存对话框（O15）', async () => {
+    const outDir = mkTmp('modelvault-diag-out-')
+    dialogMock.showMessageBox.mockResolvedValue({ response: 2 })
+
+    const res = await exportDiagnostics(null)
+
+    expect(res).toEqual({ canceled: true })
+    expect(dialogMock.showSaveDialog).not.toHaveBeenCalled()
+    expect(fs.readdirSync(outDir)).toEqual([])
+  })
+
+  /** 解出诊断 zip 中的报告 JSON 文本（测试断言用） */
+  async function readReportText(target) {
+    const { unzipSync } = await import('fflate')
+    const entries = unzipSync(new Uint8Array(await fsp.readFile(target)))
+    return Buffer.from(entries['diagnostics.json']).toString('utf-8')
+  }
+
+  it('脱敏导出（response=0）：库路径替换为占位符，报告不再携带真实路径（O15）', async () => {
+    const target = path.join(mkTmp('modelvault-diag-out-'), 'diag.zip')
+    dialogMock.showMessageBox.mockResolvedValue({ response: 0 })
+    dialogMock.showSaveDialog.mockReset()
+    dialogMock.showSaveDialog.mockResolvedValue({
+      canceled: false,
+      filePath: target,
+    })
+
+    const res = await exportDiagnostics(null)
+
+    expect(res.ok).toBe(true)
+    expect(res.redacted).toBe(true)
+    const reportText = await readReportText(target)
+    const report = JSON.parse(reportText)
+    // 库路径与激活库替换为占位符；排障所需结构（存在性/统计/版本环境）保留
+    expect(report.activeLibrary).toBe('<library>')
+    expect(report.libraries[0].root).toBe('<library>')
+    expect(report.libraries[0].exists).toBe(true)
+    expect(report.metadata).toBeTruthy()
+    expect(report.app.version).toBeTruthy()
+  })
+
+  it('完整导出（response=1）：报告保持原文路径（O15）', async () => {
+    const target = path.join(mkTmp('modelvault-diag-out-'), 'diag.zip')
+    dialogMock.showMessageBox.mockResolvedValue({ response: 1 })
+    dialogMock.showSaveDialog.mockReset()
+    dialogMock.showSaveDialog.mockResolvedValue({
+      canceled: false,
+      filePath: target,
+    })
+
+    const res = await exportDiagnostics(null)
+
+    expect(res.ok).toBe(true)
+    expect(res.redacted).toBeUndefined()
+    // JSON 会转义反斜杠，路径断言基于解析后的对象而非原文文本
+    const report = JSON.parse(await readReportText(target))
+    expect(report.activeLibrary).toBe(root)
+    expect(report.libraries[0].root).toBe(root)
   })
 })

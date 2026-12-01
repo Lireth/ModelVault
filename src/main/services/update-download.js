@@ -16,6 +16,7 @@ import {
   isTransientNetworkError,
 } from './net-fetch'
 import { parseChecksumHash, verifyUpdateSignature } from './update-verify'
+import { renameReplacing } from './atomic-write'
 import { errorMessage } from '../../shared/error-text'
 
 /**
@@ -460,9 +461,19 @@ export async function downloadUpdatePackage(onProgress) {
     if (signature.required) {
       logger.info(`更新包验签通过（${signature.thumbprint}）`)
     }
-    // 原子落盘：先移除旧包再改名（Windows rename 对已存在目标不可靠）
-    await fsp.rm(target, { force: true }).catch(() => {})
-    await fsp.rename(partPath, target)
+    // 原子晋升（O3）：renameReplacing 直接覆盖旧目标并对 Windows 占用竞争
+    // （EPERM/EBUSY/EACCES）指数退避重试——不再「先 rm 旧包再 rename」。
+    // 旧实现 rm 成功而 rename 失败时旧包已丢失且 .part 未归位；现在失败
+    // 路径下旧包与 .part 全部保留（.part 仍可续传重试），downloadedFile
+    // 基准不指向任何半成品
+    try {
+      await renameReplacing(partPath, target)
+    } catch (err) {
+      logger.warn(
+        `更新包替换失败（旧包与 .part 均保留，可重试下载）: ${errorMessage(err)}`,
+      )
+      return { error: `更新包准备失败: ${errorMessage(err)}` }
+    }
     downloadedFile = target
     downloadedChecksum = expected
     logger.info(`更新包下载完成并通过校验: ${target}（${received} 字节）`)

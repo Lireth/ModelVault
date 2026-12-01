@@ -5,7 +5,12 @@ import { runWithConcurrency } from '../utils'
 import { getJournalDir } from './store-paths'
 import { isUnsafeModelKey, normalizeModelMeta } from './store-meta-normalize'
 import { metaState } from './store-meta-state'
-import { errorCode, errorMessage } from '../../shared/error-text'
+import { notifyStoreSaveError } from './store-events'
+import {
+  errorCode,
+  errorMessage,
+  isCorruptionError,
+} from '../../shared/error-text'
 
 /**
  * 增量日志（O5，自 store-meta.js 拆出）：
@@ -110,6 +115,13 @@ export async function loadJournal(snapshotSeq) {
   // P0-3：读取/解析/损坏隔离有界并发（崩溃恢复路径可能残留数十个批次，
   // 逐批串行 readFile 会拉长重载等待）；结果按输入下标回填，应用阶段
   // 保持 seq 升序串行——回放顺序语义与旧实现完全一致
+  // O1：批次「读取失败」（EACCES/EBUSY 等暂时不可读）≠「内容损坏」——
+  // 读取失败绝不删除文件，且中止整场回放（fail-closed）：若照常回放后续
+  // 批次并把 journalSeq 推过失败批次，后续快照合并（removeJournalDir）会
+  // 把该批次连同其变更一起清掉，构成静默数据丢失。置位 loadUnavailable
+  // 暂停写盘后，内存基线保持快照内容；修复磁盘后重新加载从头回放自愈
+  // （set/del 按键覆盖，重复回放幂等）
+  let readBlocked = false
   const loaded = /** @type {Array<{fileSeq: number, entries: any[]}|null>} */ (
     new Array(batches.length).fill(null)
   )
@@ -121,8 +133,22 @@ export async function loadJournal(snapshotSeq) {
      */
     async ({ name, seq: fileSeq }, index) => {
       const file = path.join(getJournalDir(), name)
+      let text
       try {
-        const parsed = JSON.parse(await fs.readFile(file, 'utf-8'))
+        text = await fs.readFile(file, 'utf-8')
+      } catch (err) {
+        if (!isCorruptionError(err)) {
+          // 读取失败：文件保留，中止回放（err 不抛出，由外层统一收口）
+          readBlocked = true
+          logger.error(
+            `增量日志批次读取失败（非损坏，文件保留，已中止回放）: ${name} ${errorMessage(err)}`,
+          )
+          return
+        }
+        throw err
+      }
+      try {
+        const parsed = JSON.parse(text)
         if (
           !parsed ||
           !Number.isInteger(parsed.seq) ||
@@ -159,6 +185,16 @@ export async function loadJournal(snapshotSeq) {
     },
     JOURNAL_READ_CONCURRENCY,
   )
+  if (readBlocked) {
+    metaState.dataReset = true
+    metaState.loadUnavailable = true
+    notifyStoreSaveError(
+      new Error(
+        '增量日志暂不可读，已暂停写入以保护增量数据；修复磁盘后重新打开模型库即可恢复',
+      ),
+    )
+    return
+  }
   for (const batch of loaded) {
     if (!batch) continue // 损坏/格式异常批次已隔离
     if (batch.fileSeq <= snapshotSeq) continue // 快照已包含

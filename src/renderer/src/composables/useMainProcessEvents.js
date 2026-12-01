@@ -146,12 +146,13 @@ export function useMainProcessEvents() {
         applyThumbUpdates(updates)
       },
     )
-    // 订阅持久化落盘失败事件（B1/C7）：元数据与设置的落盘都在保存响应之后异步发生，
-    // 失败须提示用户重试，否则磁盘错误时静默丢失
+    // 订阅持久化读写异常事件（B1/C7/O1）：元数据与设置的落盘都在保存响应之后
+    // 异步发生，失败须提示用户；O1 起加载暂不可读（fail-closed 写入保护）同样
+    // 经本通道可见化
     unsubscribeStoreError = window.api.models.onStoreError(
       /** @param {{ message: string }} payload */
       ({ message }) => {
-        toast('error', `数据保存失败: ${message}，请检查磁盘后重新保存`)
+        toast('error', `数据存储异常: ${message}`)
       },
     )
     // 订阅目录变更事件（E8）：autoRescan 开启时自动重扫

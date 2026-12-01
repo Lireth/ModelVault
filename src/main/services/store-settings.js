@@ -21,12 +21,19 @@ import {
   flushSettingsSaveBounded,
   getSettingsFilePath,
   isDirectoryAvailable,
+  markLibrarySettingsAvailable,
+  markLibrarySettingsUnavailable,
   queueBootstrapSave,
   queueLibrarySave,
   writeBootstrapNow,
   writeLibraryNow,
 } from './store-settings-persist'
-import { errorCode, errorMessage } from '../../shared/error-text'
+import { notifyStoreSaveError } from './store-events'
+import {
+  errorCode,
+  errorMessage,
+  isCorruptionError,
+} from '../../shared/error-text'
 
 /**
  * 应用设置门面（C2 自 store.js 拆出；按职责再拆为 normalize/persist）：
@@ -75,14 +82,21 @@ async function loadLibrarySettings(root, seedRaw = null) {
     const text = await fs.readFile(file, 'utf-8')
     const parsed = JSON.parse(text)
     if (!parsed || typeof parsed !== 'object') {
-      throw new Error('根节点不是 JSON 对象')
+      // O1：格式错误按损坏口径标记（isCorruptionError 以异常名判定）
+      const formatError = new Error('根节点不是 JSON 对象')
+      formatError.name = 'SyntaxError'
+      throw formatError
     }
+    // 加载成功：解除该根的「暂不可读」登记（O1/O4），并归还不可读期间
+    // 扣押的待写快照（此时磁盘可读，写回是安全的）
+    markLibrarySettingsAvailable(root)
     return normalizeLibrarySettings(parsed)
   } catch (err) {
     if (errorCode(err) === 'ENOENT') {
       // 该库首次打开：以迁移种子（旧版全局设置遗留字段）或默认值初始化并落盘。
       // O5：库目录离线（被移动/盘符未挂载）时只驻内存，不写入（否则 mkdir
       // 会把 .modelvault 重建到已失效的旧路径）
+      markLibrarySettingsAvailable(root)
       const seeded = normalizeLibrarySettings(seedRaw)
       if (!(await isDirectoryAvailable(root))) {
         logger.warn(`模型库目录不可用，跳过库设置初始化写入: ${root}`)
@@ -99,8 +113,25 @@ async function loadLibrarySettings(root, seedRaw = null) {
       }
       return seeded
     }
+    if (!isCorruptionError(err)) {
+      // O1 fail-closed（I/O 暂时不可读 ≠ 损坏）：EACCES/EBUSY 等文件级失败
+      // 不备份、不重置磁盘文件——内存以默认值进入会话（仅本会话生效），
+      // 该根的设置写盘被扣押（防止以默认值派生的快照覆盖磁盘上的真实
+      // settings.json）；修复磁盘后重新打开模型库即恢复真实设置
+      markLibrarySettingsUnavailable(root)
+      logger.error(
+        `库设置暂不可读（非损坏，文件保留，本根写盘已扣押）: ${file} ${errorMessage(err)}`,
+      )
+      notifyStoreSaveError(
+        new Error(
+          `库设置暂不可读，已暂停该库的设置写入以保护现有配置（${errorMessage(err)}）；修复磁盘后重新打开模型库即可恢复`,
+        ),
+      )
+      return defaultLibrarySettings()
+    }
     // 库设置损坏（如写入中断电、磁盘错误）：备份原文件后重置，保留手动恢复机会
     // （时间戳命名滚动保留，连续损坏不互相覆盖）
+    markLibrarySettingsAvailable(root)
     try {
       const backup = await preserveCorruptedFile(file)
       logger.error(
@@ -146,23 +177,46 @@ export async function loadSettings() {
     const text = await fs.readFile(getSettingsFilePath(), 'utf-8')
     const parsed = JSON.parse(text)
     if (!parsed || typeof parsed !== 'object') {
-      throw new Error('根节点不是 JSON 对象')
+      // O1：格式错误按损坏口径标记（isCorruptionError 以异常名判定）
+      const formatError = new Error('根节点不是 JSON 对象')
+      formatError.name = 'SyntaxError'
+      throw formatError
     }
     rawGlobal = parsed
   } catch (err) {
     if (errorCode(err) !== 'ENOENT') {
-      globalCorrupt = true
-      // settings.json 损坏：备份原文件后重置，保留手动恢复机会
-      // （时间戳命名滚动保留，连续损坏不互相覆盖）
-      bootstrap = defaultBootstrapSettings()
-      try {
-        const backup = await preserveCorruptedFile(getSettingsFilePath())
+      if (isCorruptionError(err)) {
+        globalCorrupt = true
+        // settings.json 损坏：备份原文件后重置，保留手动恢复机会
+        // （时间戳命名滚动保留，连续损坏不互相覆盖）
+        bootstrap = defaultBootstrapSettings()
+        try {
+          const backup = await preserveCorruptedFile(getSettingsFilePath())
+          logger.error(
+            `应用设置文件损坏，原文件已备份为 ${path.basename(backup)} 后重置: ${errorMessage(err)}`,
+          )
+        } catch (backupErr) {
+          logger.error(
+            `应用设置加载失败，已重置（备份失败: ${errorMessage(backupErr)}）: ${errorMessage(err)}`,
+          )
+        }
+      } else {
+        // O1 fail-closed：引导层暂不可读（EACCES/EBUSY 等）≠ 损坏——不备份
+        // （读不到也无法复制）、不重写磁盘文件；沿用已有内存引导态（会话中期
+        // 重入，#171 场景）或默认值进入本次会话，激活库/库列表的磁盘文件原样
+        // 保留，修复磁盘后重启即恢复
+        bootstrap =
+          bootstrap &&
+          (bootstrap.modelsFolder || bootstrap.modelsFolders.length)
+            ? bootstrap
+            : defaultBootstrapSettings()
         logger.error(
-          `应用设置文件损坏，原文件已备份为 ${path.basename(backup)} 后重置: ${errorMessage(err)}`,
+          `应用设置暂不可读（非损坏，文件保留，沿用内存引导态）: ${errorMessage(err)}`,
         )
-      } catch (backupErr) {
-        logger.error(
-          `应用设置加载失败，已重置（备份失败: ${errorMessage(backupErr)}）: ${errorMessage(err)}`,
+        notifyStoreSaveError(
+          new Error(
+            `应用设置暂不可读，本次会话沿用内存配置（${errorMessage(err)}）；修复磁盘后重启即可恢复`,
+          ),
         )
       }
     }
@@ -347,7 +401,12 @@ export async function saveLibrarySettings(root, raw) {
 export { flushSettingsSave, normalizeLibrarySettings }
 export {
   flushSettingsSaveBounded,
+  isLibrarySettingsUnavailable,
+  markLibrarySettingsAvailable,
+  markLibrarySettingsUnavailable,
+  resetSettingsSaveRetryForTests,
   setSettingsFlushAwaitTimeoutForTests,
   setSettingsSaveDelayForTests,
+  setSettingsSaveRetryDelayForTests,
   suppressLibrarySettingsSave,
 } from './store-settings-persist'
