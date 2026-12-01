@@ -16,6 +16,7 @@ import LibraryStates from './components/LibraryStates.vue'
 import LibraryToolbar from './components/LibraryToolbar.vue'
 import ModelCompare from './components/ModelCompare.vue'
 import ModelDetail from './components/ModelDetail.vue'
+import PersistenceStatusBar from './components/PersistenceStatusBar.vue'
 import ResultBar from './components/ResultBar.vue'
 import ToastHost from './components/ToastHost.vue'
 import VirtualModelGrid from './components/VirtualModelGrid.vue'
@@ -38,7 +39,10 @@ import {
 
 // 次要页面异步加载（OP-01）：设置页/统计页仅在打开时渲染，按需加载可显著
 // 缩减启动期首包解析与执行量。详情页保持同步引用——其 Teleport 骨架常驻，
-// 延迟加载不会节省启动成本，且同步挂载保证关闭时的焦点归还时序不变。
+// 延迟加载不会节省启动成本，且同步挂载保证关闭时的焦点归还时序不变
+// （重组件已在 ModelDetail 内部二次按需加载，O13）。对比页同样保持同步：
+// 其 Esc 关闭处理器在组件 setup 内入模态栈，异步化会在「已打开、chunk 未
+// 加载完」的窗口让 Esc 落空穿透到下层作用域（多选退出），得不偿失
 const SettingsPage = defineAsyncComponent(
   () => import('./components/SettingsPage.vue'),
 )
@@ -426,6 +430,8 @@ onUnmounted(() => {
 
     <ModelDetail />
     <ModelCompare />
+    <!-- O16 持久化状态中心：待落盘/写入保护状态浮条（轮询 + 落盘失败事件驱动） -->
+    <PersistenceStatusBar />
     <ToastHost />
 
     <!-- OPT-02：模型导入任务浮条（全局可见）：进度 + 取消；关闭设置页后

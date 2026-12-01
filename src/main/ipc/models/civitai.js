@@ -121,7 +121,7 @@ export function registerCivitaiHandlers() {
   // 批量链路不传 force——已确认未收录的模型零网络快速返回
   wrapHandler(
     'models:civitaiIdentify',
-    async (event, { id, fillMissing, force } = {}) => {
+    async (event, { id, fillMissing, force } = {}, { signal } = {}) => {
       const disabled = rejectIfCivitaiDisabled()
       if (disabled) return disabled
       const invalid = checkModelIdInRoot(id)
@@ -141,7 +141,10 @@ export function registerCivitaiHandlers() {
         logger.info(`Civitai 未收录负缓存命中（跳过网络反查）: ${id}`)
         return { found: false, cachedMiss: true }
       }
-      const res = await fetchCivitaiVersionByHash(hash)
+      // O8：opId 取消信号透传到网络反查——哈希计算不可中止（磁盘任务），
+      // 取消在网络等待/节流/退避阶段即刻生效；中止以 AbortError 抛出，
+      // wrapHandler 归一为 {canceled:true}
+      const res = await fetchCivitaiVersionByHash(hash, signal)
       if (res.error) return { error: res.error }
       if (!res.found) {
         // 404 记入负缓存（写盘前重读最新元数据，与既有写模式一致）：
@@ -204,7 +207,7 @@ export function registerCivitaiHandlers() {
   // 一键补全：反查后仅填充空缺字段（触发词/备注），不覆盖任何用户标注
   wrapHandler(
     'models:civitaiComplete',
-    async (event, { id } = {}) => {
+    async (event, { id } = {}, { signal } = {}) => {
       const disabled = rejectIfCivitaiDisabled()
       if (disabled) return disabled
       const invalid = checkModelIdInRoot(id)
@@ -220,7 +223,7 @@ export function registerCivitaiHandlers() {
         getModelMeta(id) || {},
         stat.mtimeMs,
       )
-      const res = await fetchCivitaiVersionByHash(hash)
+      const res = await fetchCivitaiVersionByHash(hash, signal)
       if (res.error) return { error: res.error }
       if (!res.found) return { found: false }
       const latest = getModelMeta(id) || meta
@@ -255,7 +258,7 @@ export function registerCivitaiHandlers() {
   // （渲染层汇总提示）；映射成功时覆盖已有标签（分配语义）。
   wrapHandler(
     'models:civitaiCategory',
-    async (event, { id } = {}) => {
+    async (event, { id } = {}, { signal } = {}) => {
       const disabled = rejectIfCivitaiDisabled()
       if (disabled) return disabled
       const invalid = checkModelIdInRoot(id)
@@ -274,7 +277,7 @@ export function registerCivitaiHandlers() {
       if (!modelId) {
         return { skipped: true, reason: 'invalid-url' }
       }
-      const res = await fetchCivitaiModelType(modelId)
+      const res = await fetchCivitaiModelType(modelId, signal)
       if (res.error) return { error: res.error }
       if (!res.found) return { found: false }
       const tag = civitaiTypeToTag(res.type) || civitaiTagsToTag(res.tags)
@@ -300,7 +303,7 @@ export function registerCivitaiHandlers() {
   // 逐张串行下载/落盘/关联；单张失败不中断整批，结果按图反馈
   wrapHandler(
     'models:civitaiImportImages',
-    async (event, { id, images } = {}) => {
+    async (event, { id, images } = {}, { signal } = {}) => {
       const disabled = rejectIfCivitaiDisabled()
       if (disabled) return disabled
       const invalid = checkModelIdInRoot(id)
@@ -317,6 +320,10 @@ export function registerCivitaiHandlers() {
       /** @type {Record<string, any>|null} */
       let lastMeta = null
       for (const item of images) {
+        // O8：取消信号在图片间隙检查——在途单张下载不打断，已导入部分保留
+        if (signal?.aborted) {
+          return { canceled: true, added, failed }
+        }
         const url = item && typeof item.url === 'string' ? item.url : ''
         const dl = await downloadCivitaiImage(url)
         if (dl.error) {

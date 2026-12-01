@@ -755,4 +755,5 @@ export {
   flushStoreSave,
   flushStoreSaveBounded,
   setFlushAwaitTimeoutForTests,
+  getStorePersistenceStatus,
 } from './store-meta-persist'

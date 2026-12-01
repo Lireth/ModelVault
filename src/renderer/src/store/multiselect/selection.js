@@ -3,6 +3,7 @@ import { state, effectiveFavorite, effectiveRating } from '../state'
 import { filteredModels, duplicateGroups } from '../filter'
 import { modelById } from '../selectors'
 import { cancelOrganizeByTags } from './batch-files'
+import { cancelCivitaiBatchOp } from './batch-civitai'
 
 /**
  * 多选选择机制（E4，O-4 自 multiselect.js 按域拆出）：
@@ -212,5 +213,7 @@ export function requestBatchCancel() {
   if (state.multiSelect.busy) {
     state.multiSelect.cancelRequested = true
     cancelOrganizeByTags()
+    // O8：Civitai 批量项（识别/分配标签）附带取消令牌，中止在途网络反查
+    cancelCivitaiBatchOp()
   }
 }

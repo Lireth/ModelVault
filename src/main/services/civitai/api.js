@@ -17,18 +17,24 @@ const MAX_API_JSON_BYTES = 8 * 1024 * 1024
 /**
  * 按文件 SHA256 查询 Civitai 模型版本信息。
  * @param {string} hash 64 位十六进制 SHA256
+ * @param {AbortSignal|null} [signal] 取消信号（O8）：中止时以 AbortError 抛出，
+ *   由 IPC 层归一为 {canceled:true}，不误报为「请求超时」
  * @returns {Promise<any>} found=false 且无 error 表示哈希未被收录（不是失败）；
  *   info 为规范化后的 { url, modelName, versionName, baseModel, trainedWords,
  *   description, images, videos }
  */
-export async function fetchCivitaiVersionByHash(hash) {
+export async function fetchCivitaiVersionByHash(hash, signal = null) {
   const result = await fetchCivitaiApi(
     `${CIVITAI_API_BASE}/model-versions/by-hash/${hash}`,
     {
       headers: { 'User-Agent': 'ModelVault', Accept: 'application/json' },
+      signal,
     },
   )
   if (result.networkError) {
+    // O8：用户主动中止原样上抛（AbortError 仅来自取消信号；超时为
+    // TimeoutError，走下方既有文案）
+    if (result.networkError.name === 'AbortError') throw result.networkError
     if (
       result.networkError.name === 'TimeoutError' ||
       result.networkError.name === 'AbortError'
@@ -171,17 +177,21 @@ export function parseCivitaiModelId(url) {
  * API 的 model.type 只有 Lora/Checkpoint 等模型种类，character/style 等
  * 7 类分类挂在 model.tags 里，一并返回供映射层回退查询。
  * @param {string} modelId Civitai 模型 id（parseCivitaiModelId 的结果）
+ * @param {AbortSignal|null} [signal] 取消信号（O8，语义同 fetchCivitaiVersionByHash）
  * @returns {Promise<{found: boolean, type?: string, tags?: string[], error?: string}>}
  *   found=false 且无 error 表示 id 不存在或已下架（不是失败）
  */
-export async function fetchCivitaiModelType(modelId) {
+export async function fetchCivitaiModelType(modelId, signal = null) {
   const result = await fetchCivitaiApi(
     `${CIVITAI_API_BASE}/models/${modelId}`,
     {
       headers: { 'User-Agent': 'ModelVault', Accept: 'application/json' },
+      signal,
     },
   )
   if (result.networkError) {
+    // O8：用户主动中止原样上抛（语义同 fetchCivitaiVersionByHash）
+    if (result.networkError.name === 'AbortError') throw result.networkError
     if (
       result.networkError.name === 'TimeoutError' ||
       result.networkError.name === 'AbortError'

@@ -11,15 +11,19 @@ export const civitaiModelApi = {
    * 单模型链路不传保持原行为）
    * OP-D：force=true 绕过未收录负缓存（详情页手动识别取最新结果）；
    * 批量链路不传——已确认未收录的模型零网络快速返回（响应带 cachedMiss）
+   * O8：opId 为可选取消令牌（OPT-18 取消协议）——批量循环取消时经
+   * models:cancelOp 中止在途反查（网络等待/节流/退避即刻生效）
    * @param {string} id 模型绝对路径
    * @param {boolean} [fillMissing=false] 识别成功后顺带补全空缺字段
    * @param {boolean} [force=false] 绕过未收录负缓存
+   * @param {string} [opId=''] 取消令牌（不传为不可取消）
    */
-  civitaiIdentify: (id, fillMissing = false, force = false) =>
+  civitaiIdentify: (id, fillMissing = false, force = false, opId = '') =>
     invokeValidated('models:civitaiIdentify', {
       id,
       ...(fillMissing ? { fillMissing: true } : null),
       ...(force ? { force: true } : null),
+      ...(opId ? { opId } : null),
     }),
   /**
    * Civitai 一键分配标签（仅 LoRA 模型；按已保存链接查询模型分类并映射
@@ -27,14 +31,24 @@ export const civitaiModelApi = {
    * / { found: true, unmapped: true } / { skipped: true, reason? }
    * / { found: false } / { error }
    * @param {string} id 模型绝对路径
+   * @param {string} [opId=''] 取消令牌（O8，语义同 civitaiIdentify）
    */
-  civitaiCategory: (id) => invokeValidated('models:civitaiCategory', { id }),
+  civitaiCategory: (id, opId = '') =>
+    invokeValidated('models:civitaiCategory', {
+      id,
+      ...(opId ? { opId } : null),
+    }),
   /**
    * Civitai 一键补全（仅填充空缺的触发词/备注），返回
    * { found: true, applied: string[], meta } / { found: false } / { error }
    * @param {string} id 模型绝对路径
+   * @param {string} [opId=''] 取消令牌（O8，语义同 civitaiIdentify）
    */
-  civitaiComplete: (id) => invokeValidated('models:civitaiComplete', { id }),
+  civitaiComplete: (id, opId = '') =>
+    invokeValidated('models:civitaiComplete', {
+      id,
+      ...(opId ? { opId } : null),
+    }),
   /**
    * 导入 Civitai 示例图为模型封面（images: [{url}]，仅限 Civitai CDN，
    * 单次上限 20 张），返回 { added, failed, cover, coverUrl, covers, meta }

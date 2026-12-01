@@ -12,6 +12,22 @@ import { errorMessage } from '../../shared/error-text'
 let storeSaveErrorListener = null
 
 /**
+ * 最近一次持久化失败快照（O16 持久化状态中心）：getStorePersistenceStatus
+ * 随状态一并回传，渲染层浮条在轮询间隙也能看到最近错误的文案与时间，
+ * 而不必依赖 toast 的瞬时可见性。
+ * @type {{at: number, message: string}}
+ */
+let lastStoreSaveError = { at: 0, message: '' }
+
+/**
+ * 读取最近一次持久化失败快照（无失败时 at=0 且 message 为空串）。
+ * @returns {{at: number, message: string}}
+ */
+export function getLastStoreSaveError() {
+  return lastStoreSaveError
+}
+
+/**
  * 注册持久化失败监听器（传 null 可清除）。
  * @param {((err: unknown) => void) | null} fn
  */
@@ -25,7 +41,9 @@ export function setStoreSaveErrorListener(fn) {
  * @param {unknown} err
  */
 export function notifyStoreSaveError(err) {
-  logger.error(`持久化写入失败: ${errorMessage(err)}`)
+  const message = errorMessage(err)
+  logger.error(`持久化写入失败: ${message}`)
+  lastStoreSaveError = { at: Date.now(), message }
   if (storeSaveErrorListener) {
     try {
       storeSaveErrorListener(err)

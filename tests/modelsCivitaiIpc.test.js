@@ -190,7 +190,8 @@ describe('models:civitaiIdentify', () => {
     )
 
     expect(computeAndCacheHash).not.toHaveBeenCalled()
-    expect(fetchCivitaiVersionByHash).toHaveBeenCalledWith('a'.repeat(64))
+    // O8：handler 透传取消信号（无 opId 时为 null）
+    expect(fetchCivitaiVersionByHash).toHaveBeenCalledWith('a'.repeat(64), null)
     expect(res.found).toBe(true)
     expect(res.url).toBe(versionInfo().url)
     expect(res.info.modelName).toBe('Test Model')
@@ -214,7 +215,7 @@ describe('models:civitaiIdentify', () => {
     expect(computeAndCacheHash).toHaveBeenCalledWith(id, mtimeMs, {
       priority: true,
     })
-    expect(fetchCivitaiVersionByHash).toHaveBeenCalledWith('fresh-hash')
+    expect(fetchCivitaiVersionByHash).toHaveBeenCalledWith('fresh-hash', null)
   })
 
   it('共享哈希被其他前台任务抢占时自动重试一次', async () => {
@@ -240,7 +241,7 @@ describe('models:civitaiIdentify', () => {
     expect(computeAndCacheHash).toHaveBeenNthCalledWith(2, id, mtimeMs, {
       priority: true,
     })
-    expect(fetchCivitaiVersionByHash).toHaveBeenCalledWith('retry-hash')
+    expect(fetchCivitaiVersionByHash).toHaveBeenCalledWith('retry-hash', null)
   })
 
   it('已有 baseModel 不覆盖（宁留旧不覆盖）；无匹配与 API 错误透传', async () => {
@@ -399,7 +400,7 @@ describe('models:civitaiIdentify', () => {
 
     // miss 绑定的旧哈希与本次哈希不匹配 → 真实请求
     expect(fetchCivitaiVersionByHash).toHaveBeenCalledTimes(1)
-    expect(fetchCivitaiVersionByHash).toHaveBeenCalledWith('9'.repeat(64))
+    expect(fetchCivitaiVersionByHash).toHaveBeenCalledWith('9'.repeat(64), null)
   })
 })
 

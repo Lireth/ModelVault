@@ -78,10 +78,38 @@ export function setCivitaiApiInterval(ms) {
 
 /**
  * @param {number} ms 毫秒
+ * @param {AbortSignal|null} [signal] 取消信号（O8）：中止时立即以 AbortError
+ *   拒绝——429 退避等待最长 90s，不可中止会让取消操作等到退避结束才生效
  * @returns {Promise<void>}
  */
-function sleep(ms) {
-  return new Promise((resolve) => setTimeout(resolve, ms))
+function sleep(ms, signal) {
+  if (!signal) return new Promise((resolve) => setTimeout(resolve, ms))
+  return new Promise((resolve, reject) => {
+    if (signal.aborted) {
+      reject(abortError())
+      return
+    }
+    const cleanup = () => {
+      clearTimeout(timer)
+      signal.removeEventListener('abort', onAbort)
+    }
+    const onAbort = () => {
+      cleanup()
+      reject(abortError())
+    }
+    const timer = setTimeout(() => {
+      cleanup()
+      resolve()
+    }, ms)
+    signal.addEventListener('abort', onAbort)
+  })
+}
+
+/** 用户主动取消异常（wrapHandler 按 name === 'AbortError' 归一为 {canceled:true}） */
+function abortError() {
+  const err = new Error('Civitai 请求已取消')
+  err.name = 'AbortError'
+  return err
 }
 
 /** 全局节流：相邻 Civitai API 请求至少间隔 civitaiApiIntervalMs（串行排队） */
@@ -111,25 +139,46 @@ function throttleCivitaiApi() {
  * 超时按 attempt 独立计时（Civitai 429 修复）：在全局节流等待之后创建
  * AbortSignal.timeout，避免等待 Retry-After（最长 90s）后复用第一次请求
  * 已过期的 signal，使重试必然以 AbortError 失败。
+ * 可取消（O8）：options.signal 存在时与超时信号经 AbortSignal.any 合并，
+ * 用户中止以 AbortError 抛出（api 层原样上抛、wrapHandler 归一为
+ * {canceled:true}）；节流等待/瞬时重试/429 退避的睡眠均可中止，取消即刻
+ * 生效而非等待当前退避结束。超时中止（TimeoutError）语义不变。
  * @param {string} url API 地址
- * @param {object} [options] net.fetch 选项（signal 由本函数按 attempt 注入）
+ * @param {RequestInit} [options] net.fetch 选项（signal 若存在由本函数与超时合并）
  * @returns {Promise<{response: Response, networkError?: undefined} | {networkError: Error, response?: undefined}>}
  *   两属性互斥：成功时仅 response，网络/超时失败时仅 networkError
  */
 export async function fetchCivitaiApi(url, options = {}) {
+  const signal = options.signal || null
   let transientRetries = 0
   for (let attempt = 0; ; attempt++) {
     await throttleCivitaiApi()
+    // 节流链内的睡眠不可中止（最长一个间隔），醒来后先检查取消再发请求
+    if (signal?.aborted) throw abortError()
     let response
     try {
+      const timeoutSignal = AbortSignal.timeout(REQUEST_TIMEOUT_MS)
       response = await fetchWithValidatedRedirects(
         url,
-        { ...options, signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) },
+        {
+          ...options,
+          signal: signal
+            ? AbortSignal.any([signal, timeoutSignal])
+            : timeoutSignal,
+        },
         isAllowedCivitaiApiUrl,
         'Civitai 请求',
         { useSessionCookies: true },
       )
     } catch (err) {
+      // 用户主动取消：原样上抛（瞬时错误判定不含中止特征，不会进入重试）
+      if (
+        err instanceof Error &&
+        err.name === 'AbortError' &&
+        signal?.aborted
+      ) {
+        throw err
+      }
       if (
         transientRetries < CIVITAI_TRANSIENT_MAX_RETRIES &&
         isTransientNetworkError(err)
@@ -138,7 +187,7 @@ export async function fetchCivitaiApi(url, options = {}) {
         logger.warn(
           `Civitai API 连接级失败，${civitaiTransientRetryDelayMs}ms 后重试: ${errorMessage(err)}`,
         )
-        await sleep(civitaiTransientRetryDelayMs)
+        await sleep(civitaiTransientRetryDelayMs, signal)
         continue
       }
       return {
@@ -155,7 +204,7 @@ export async function fetchCivitaiApi(url, options = {}) {
       logger.warn(
         `Civitai API 限流（429），${waitSec}s 后重试（第 ${attempt + 1}/${CIVITAI_429_MAX_RETRIES} 次）`,
       )
-      await sleep(waitSec * 1000)
+      await sleep(waitSec * 1000, signal)
       continue
     }
     return { response }

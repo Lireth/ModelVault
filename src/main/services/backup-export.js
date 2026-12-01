@@ -20,7 +20,7 @@ import {
 import { MAX_COVERS_BYTES, writeBackupZipToFile } from './backup-zip'
 import { renameReplacing } from './atomic-write'
 import { runMaintenance } from './maintenance-lock'
-import { parseJsonOffThread } from './json-serializer'
+import { parseJsonOffThread, serializeJsonOffThread } from './json-serializer'
 import { errorCode, errorMessage } from '../../shared/error-text'
 
 /**
@@ -158,12 +158,15 @@ export async function buildBackupParts(options = {}) {
       /** @type {Record<string, any>} */
       const filtered = {}
       for (const key of keepModels) filtered[key] = modelMap[key]
-      // metadata 模式同样不携带封面
-      storeText = JSON.stringify(
-        { ...(parsedStore || {}), models: filtered },
-        null,
-        2,
-      )
+      // metadata 模式同样不携带封面。
+      // O6：裁剪结果的序列化移出主线程——万级库的 store.json 裁剪后仍可达
+      // 数十 MB，主线程 stringify 会阻塞事件循环；worker 不可用时自动回退主线程
+      storeText = (
+        await serializeJsonOffThread({
+          ...(parsedStore || {}),
+          models: filtered,
+        })
+      ).text
       models = keepModels.length
     }
 

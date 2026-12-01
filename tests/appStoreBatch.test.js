@@ -262,7 +262,11 @@ describe('批量操作单次状态合并（O2）', () => {
     acceptConfirm()
     await p
     expect(api.models.civitaiCategory).toHaveBeenCalledTimes(1)
-    expect(api.models.civitaiCategory).toHaveBeenCalledWith('a')
+    // O8：批量识别附带取消令牌（第二参 opId）
+    expect(api.models.civitaiCategory).toHaveBeenCalledWith(
+      'a',
+      expect.any(String),
+    )
     expect(
       state.toasts.some(
         (t) =>
@@ -745,7 +749,13 @@ describe('批量操作单次状态合并（O2）', () => {
 
     // 已有封面的模型完全跳过（识别与导入均不调用）
     expect(api.models.civitaiIdentify).toHaveBeenCalledTimes(1)
-    expect(api.models.civitaiIdentify).toHaveBeenCalledWith('nocover')
+    // O8：批量识别附带取消令牌（第 4 参 opId）
+    expect(api.models.civitaiIdentify).toHaveBeenCalledWith(
+      'nocover',
+      false,
+      false,
+      expect.any(String),
+    )
     // 单模型最多取前 4 张（BATCH_CIVITAI_IMAGES_PER_MODEL）
     expect(api.models.civitaiImportImages).toHaveBeenCalledTimes(1)
     expect(api.models.civitaiImportImages).toHaveBeenCalledWith('nocover', [
@@ -972,7 +982,13 @@ describe('批量循环陈旧目标跳过（#54：与 civitai-queue 陈旧目标�
     await batchCivitaiIdentify()
 
     expect(api.models.civitaiIdentify).toHaveBeenCalledTimes(1)
-    expect(api.models.civitaiIdentify).toHaveBeenCalledWith('a')
+    // O8：批量识别附带取消令牌（第 4 参 opId）
+    expect(api.models.civitaiIdentify).toHaveBeenCalledWith(
+      'a',
+      false,
+      false,
+      expect.any(String),
+    )
     expect(state.multiSelect.failures).toBeNull()
     expect(
       state.toasts.some(

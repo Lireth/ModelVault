@@ -298,6 +298,54 @@ export async function streamBackupZip(
   const seen = new Set()
   /** @type {Promise<void>[]} */
   const coverWrites = []
+  /**
+   * 封面写盘有界队列（O7）：此前每个封面解压完成即全并发落盘，数百封面
+   * 会同时打开等量文件句柄并挤爆磁盘写队列（恢复期间整盘卡顿）。改为
+   * 固定 worker 池：解压完成的条目先入 FIFO 队列，由不超过
+   * COVER_WRITE_CONCURRENCY 个活跃写入领取执行；读取循环在队列积压超过
+   * 阈值时暂停喂流（背压），未落盘条目的内存峰值收敛为
+   * 「队列阈值 + 活跃数」个条目。结尾仍 await 全部队列任务，失败统一走 fail。
+   */
+  const COVER_WRITE_CONCURRENCY = 8
+  const COVER_WRITE_BACKLOG_LIMIT = COVER_WRITE_CONCURRENCY
+  /** @type {Array<{name: string, data: Uint8Array, settle: () => void}>} */
+  const writeQueue = []
+  let activeWrites = 0
+  /** @type {((value?: void) => void) | null} */
+  let backlogWaiter = null
+
+  /** 队列积压回落到阈值内（或已失败）时唤醒解压读取循环 */
+  const wakeBacklog = () => {
+    if (!backlogWaiter) return
+    if (!failure && writeQueue.length > COVER_WRITE_BACKLOG_LIMIT) return
+    const wake = backlogWaiter
+    backlogWaiter = null
+    wake()
+  }
+
+  /** 活跃写入有空位时从队首领取任务执行（完成后再领取，失败统一 fail） */
+  const startQueuedCoverWrites = () => {
+    const writer = coverWriter
+    if (!writer) return
+    while (activeWrites < COVER_WRITE_CONCURRENCY && writeQueue.length > 0) {
+      const task =
+        /** @type {{name: string, data: Uint8Array, settle: () => void}} */ (
+          writeQueue.shift()
+        )
+      activeWrites += 1
+      Promise.resolve()
+        .then(() => writer(task.name, task.data))
+        .catch((writeErr) => {
+          fail(writeErr)
+        })
+        .then(() => {
+          activeWrites -= 1
+          task.settle()
+          startQueuedCoverWrites()
+          wakeBacklog()
+        })
+    }
+  }
   let entryCount = 0
   let totalBytes = 0
   /** @type {unknown} */
@@ -380,16 +428,20 @@ export async function streamBackupZip(
       if (!final) return
       const data = concatBytes(chunks, received)
       if (isCover && coverWriter) {
-        // 封面在解压完成时立即交给调用方落盘；chunks 引用随条目结束释放，
-        // 不会像旧实现那样把全部封面留在 entries 中直到恢复结束
+        // 封面在解压完成时交给有界写队列落盘（O7）；chunks 引用随条目结束
+        // 释放，不会像旧实现那样把全部封面留在 entries 中直到恢复结束。
+        // settle 经队列任务在写盘完成后兑现，结尾 Promise.all 才能覆盖
+        // 尚未开始执行的排队任务
         const name = safeCoverName(file.name)
+        /** @type {(value?: void) => void} */
+        let settle = () => {}
         coverWrites.push(
-          Promise.resolve()
-            .then(() => coverWriter(name, data))
-            .catch((writeErr) => {
-              fail(writeErr)
-            }),
+          new Promise((resolve) => {
+            settle = resolve
+          }),
         )
+        writeQueue.push({ name, data, settle })
+        startQueuedCoverWrites()
         return
       }
       entries[file.name] = data
@@ -404,6 +456,14 @@ export async function streamBackupZip(
   const stream = createReadStream(filePath, { highWaterMark: UNZIP_CHUNK_SIZE })
   try {
     for await (const chunk of stream) {
+      if (failure) break
+      // O7 背压：解压快于封面落盘时暂停喂流，等待写队列消化积压，
+      // 避免未落盘条目在内存中无限堆积
+      while (!failure && writeQueue.length > COVER_WRITE_BACKLOG_LIMIT) {
+        await new Promise((resolve) => {
+          backlogWaiter = resolve
+        })
+      }
       if (failure) break
       try {
         unzipper.push(chunk, false)

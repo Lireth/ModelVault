@@ -14,6 +14,32 @@ import { errorMessage } from '../../../../shared/error-text'
  */
 
 /**
+ * 在途请求的取消令牌（O8）：批量任务每轮识别/分配附带 opId，Esc 批量取消
+ * 时除标志位外经 models:cancelOp 中止在途反查——否则当前项要等哈希/网络/
+ * 退避全部走完，取消最长可延迟数分钟（429 退避至 90s/请求）。
+ * @type {string | null}
+ */
+let civitaiBatchOpId = null
+
+/** 生成取消令牌（crypto 不可用时退化为时间戳+随机数，仅作唯一性用） */
+function genCivitaiOpId() {
+  return typeof crypto !== 'undefined' && crypto.randomUUID
+    ? crypto.randomUUID()
+    : `${Date.now()}-${Math.random()}`
+}
+
+/**
+ * 请求取消在途的 Civitai 批量项（Esc 批量取消路径调用）：标志位之外的
+ * 主进程中止信号；无在途请求时 no-op（令牌随任务 finally 复位）。
+ */
+export function cancelCivitaiBatchOp() {
+  if (!civitaiBatchOpId) return
+  window.api.models.cancelOp(civitaiBatchOpId).catch(() => {
+    /* 取消通道异常不影响批量主流程（结果由各项响应兜底） */
+  })
+}
+
+/**
  * 一键分配标签（Civitai，仅 LoRA）：对选中的 LoRA 模型逐个按已保存的
  * Civitai 链接查询分类并映射为本地分类标签（character→角色、style→风格、
  * concept→概念、clothing→服饰、background→背景、pose→姿势、tool→工具），
@@ -47,6 +73,7 @@ export async function batchAssignCivitaiTags() {
   }
   state.multiSelect.busy = true
   clearBatchFailures()
+  civitaiBatchOpId = genCivitaiOpId()
   try {
     const metas = new Map()
     let skippedNoUrl = 0
@@ -63,11 +90,13 @@ export async function batchAssignCivitaiTags() {
       state.multiSelect.progress = `分配标签 ${i + 1}/${loraIds.length}：${m?.alias || m?.name || ''}`
       let res
       try {
-        res = await window.api.models.civitaiCategory(id)
+        res = await window.api.models.civitaiCategory(id, civitaiBatchOpId)
       } catch (err) {
         failures.push({ id, error: errorMessage(err) || 'IPC 异常' })
         continue
       }
+      // O8：在途项被取消中止（主进程返回 {canceled:true}）——当轮收尾
+      if (res.canceled) break
       if (res.error) {
         failures.push({ id, error: res.error })
         if (!firstError) firstError = res.error
@@ -121,6 +150,7 @@ export async function batchAssignCivitaiTags() {
     state.multiSelect.busy = false
     state.multiSelect.progress = ''
     state.multiSelect.cancelRequested = false
+    civitaiBatchOpId = null
   }
 }
 
@@ -161,11 +191,19 @@ async function identifySequentially(ids, label) {
     state.multiSelect.progress = `${label} ${i + 1}/${ids.length}：${m?.alias || m?.name || ''}`
     let res
     try {
-      res = await window.api.models.civitaiIdentify(id)
+      res = await window.api.models.civitaiIdentify(
+        id,
+        false,
+        false,
+        civitaiBatchOpId || undefined,
+      )
     } catch (err) {
       failures.push({ id, error: errorMessage(err) || 'IPC 异常' })
       continue
     }
+    // O8：在途项被取消中止（主进程返回 {canceled:true}）——当轮收尾，
+    // 当前项未计入任何结果桶，由调用方的 cancelled 判定汇总
+    if (res.canceled) break
     if (res.error) {
       failures.push({ id, error: res.error })
       if (!firstError) firstError = res.error
@@ -196,6 +234,7 @@ export async function batchCivitaiIdentify() {
   if (ids.length === 0 || state.multiSelect.busy) return
   state.multiSelect.busy = true
   clearBatchFailures()
+  civitaiBatchOpId = genCivitaiOpId()
   try {
     const { metas, notFound, failures, firstError, cancelled } =
       await identifySequentially(ids, '识别中')
@@ -225,6 +264,7 @@ export async function batchCivitaiIdentify() {
     state.multiSelect.busy = false
     state.multiSelect.progress = ''
     state.multiSelect.cancelRequested = false
+    civitaiBatchOpId = null
   }
 }
 
@@ -256,6 +296,7 @@ export async function batchCivitaiImages() {
   }
   state.multiSelect.busy = true
   clearBatchFailures()
+  civitaiBatchOpId = genCivitaiOpId()
   try {
     const metas = new Map()
     let okModels = 0
@@ -273,11 +314,18 @@ export async function batchCivitaiImages() {
       // 识别（主进程顺带保存 civitaiUrl），失败计入 failed
       let res
       try {
-        res = await window.api.models.civitaiIdentify(id)
+        res = await window.api.models.civitaiIdentify(
+          id,
+          false,
+          false,
+          civitaiBatchOpId || undefined,
+        )
       } catch (err) {
         failures.push({ id, error: errorMessage(err) || 'IPC 异常' })
         continue
       }
+      // O8：在途项被取消中止——当轮收尾，由下方 done < targets 汇总取消
+      if (res.canceled) break
       if (res.error) {
         failures.push({ id, error: res.error })
         if (!firstError) firstError = res.error
@@ -363,5 +411,6 @@ export async function batchCivitaiImages() {
     state.multiSelect.busy = false
     state.multiSelect.progress = ''
     state.multiSelect.cancelRequested = false
+    civitaiBatchOpId = null
   }
 }

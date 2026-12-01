@@ -3,6 +3,7 @@ import {
   flushStoreSave,
   getMetaMapByAbsPath,
   getModelMeta,
+  getStorePersistenceStatus,
   setModelMeta,
   setModelMetaMany,
 } from '../../services/store'
@@ -349,4 +350,9 @@ export function registerMetaHandlers() {
     },
     { errorPrefix: '标签移除失败' },
   )
+
+  // 持久化状态快照（O16 持久化状态中心）：渲染层浮条轮询展示「待落盘/
+  // 写入保护」状态——防抖落盘在保存响应之后异步发生，失败仅经 toast 一闪
+  // 而过（B1），用户对「标注尚未安全落盘」长期零感知；本通道让状态可查询
+  wrapHandler('models:persistenceStatus', () => getStorePersistenceStatus())
 }

@@ -20,6 +20,7 @@ import {
   getModelIdsByAbsPath,
   getSettings,
   getCurrentRoot,
+  getStorePersistenceStatus,
   isLibrarySettingsUnavailable,
   isInRoot,
   isRegisteredLibrary,
@@ -621,6 +622,72 @@ describe('写盘异常自动重试（OPT-15）', () => {
       expect(getModelMeta(abs).alias).toBe('超限后编辑')
     } finally {
       setStoreSaveErrorListener(null)
+    }
+  })
+})
+
+describe('持久化状态快照（O16 持久化状态中心）', () => {
+  /** 丢弃 setModelMeta 附带的防抖定时器：状态断言只由显式保存驱动 */
+  function discardDebouncedSave() {
+    if (metaState.saveTimer) {
+      clearTimeout(metaState.saveTimer)
+      metaState.saveTimer = null
+    }
+  }
+
+  it('映射内存状态：脏键/增量日志/写入保护/重试暂停', async () => {
+    const abs = await touchModel('persist-status.safetensors')
+    try {
+      // 首次保存建立快照基线（此后增量保存才走日志路径）
+      setModelMeta(abs, { alias: '基线' })
+      discardDebouncedSave()
+      await saveStoreNow()
+
+      // 防抖窗口内的修改：内存脏键 > 0，落盘进度随保存链收敛
+      setModelMeta(abs, { alias: '待落盘' })
+      discardDebouncedSave()
+      expect(getStorePersistenceStatus().dirtyKeys).toBeGreaterThan(0)
+      await saveStoreDeltaNow()
+      const afterDelta = getStorePersistenceStatus()
+      expect(afterDelta.dirtyKeys).toBe(0)
+      expect(afterDelta.journalEntries).toBeGreaterThan(0)
+      await saveStoreNow()
+      const afterSnapshot = getStorePersistenceStatus()
+      expect(afterSnapshot.journalEntries).toBe(0)
+      expect(afterSnapshot.dirtyKeys).toBe(0)
+
+      // 写入保护（O1 fail-closed）与重试暂停直接映射 metaState
+      metaState.loadUnavailable = true
+      expect(getStorePersistenceStatus().loadUnavailable).toBe(true)
+      metaState.loadUnavailable = false
+      metaState.saveRetryFailures = 99
+      expect(getStorePersistenceStatus().retryPaused).toBe(true)
+      metaState.saveRetryFailures = 1
+      expect(getStorePersistenceStatus().retryPaused).toBe(false)
+    } finally {
+      discardDebouncedSave()
+      metaState.saveRetryFailures = 0
+    }
+  })
+
+  it('落盘失败记录最近错误快照（at/message 供状态中心展示）', async () => {
+    const abs = await touchModel('persist-status-error.safetensors')
+    // 将 .modelvault 占位为普通文件，使原子写必然失败（ENOTDIR）
+    const dataDir = path.join(root, '.modelvault')
+    await fs.rm(dataDir, { recursive: true, force: true })
+    await fs.writeFile(dataDir, 'x')
+    try {
+      setModelMeta(abs, { alias: '占用期修改' })
+      discardDebouncedSave()
+      await saveStoreNow()
+      const status = getStorePersistenceStatus()
+      expect(status.lastErrorAt).toBeGreaterThan(0)
+      expect(status.lastErrorMessage).not.toBe('')
+      expect(status.saveRetryFailures).toBeGreaterThanOrEqual(1)
+    } finally {
+      discardDebouncedSave()
+      setStoreSaveErrorListener(null)
+      await fs.rm(dataDir, { force: true })
     }
   })
 })

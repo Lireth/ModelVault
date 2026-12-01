@@ -3,7 +3,7 @@ import path from 'node:path'
 import { BrowserWindow } from 'electron'
 import logger from '../logger'
 import { atomicWriteFile } from './atomic-write'
-import { parseJsonOffThread } from './json-serializer'
+import { parseJsonOffThread, serializeJsonOffThread } from './json-serializer'
 import { runMaintenance } from './maintenance-lock'
 import { sidecarFilesFor } from './scanner'
 import { getCurrentRoot, toRelKey } from './store-paths'
@@ -122,13 +122,12 @@ async function readTargetStore(targetRoot) {
 async function writeTargetStore(targetRoot, store) {
   const dataDir = path.join(targetRoot, '.modelvault')
   await fs.mkdir(dataDir, { recursive: true })
-  await atomicWriteFile(
-    path.join(dataDir, 'store.json'),
-    JSON.stringify(store, null, 2),
-    {
-      createDirs: false,
-    },
-  )
+  // O6：全量写回的序列化移出主线程——万级目标库合并后的 store.json 可达
+  // 数十 MB，主线程 stringify 会冻结主进程；worker 不可用时自动回退主线程
+  const text = (await serializeJsonOffThread(store)).text
+  await atomicWriteFile(path.join(dataDir, 'store.json'), text, {
+    createDirs: false,
+  })
 }
 
 /**

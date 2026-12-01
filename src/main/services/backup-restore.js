@@ -27,7 +27,7 @@ import {
   streamBackupZip,
   unzipBackupEntries,
 } from './backup-zip'
-import { parseJsonOffThread } from './json-serializer'
+import { parseJsonOffThread, serializeJsonOffThread } from './json-serializer'
 import { errorCode, errorMessage } from '../../shared/error-text'
 
 /**
@@ -176,7 +176,8 @@ async function restoreLibraryLocked(
     await fs.mkdir(coversDir, { recursive: true })
     const stats = { skippedCovers }
     const decoder = new TextDecoder()
-    // 封面解压完成即落盘：临时目录仅承载文件，内存中只保留当前封面字节
+    // 封面解压完成即交由有界写队列落盘（O7）：临时目录仅承载文件，
+    // 内存中只保留排队/在写的少量封面字节
     const unzipped = await streamBackupZip(filePath, {
       stats,
       // name 由 safeCoverName 校验过（不安全条目在解压阶段已跳过），此处可直接落盘
@@ -194,7 +195,10 @@ async function restoreLibraryLocked(
     // B1：大库备份内的 store.json（上限 256MB）解析移出主线程
     const parsed = await parseJsonOffThread(storeText)
     const sanitized = normalizeStoreData(parsed)
-    const sanitizedText = JSON.stringify(sanitized, null, 2)
+    // O6：规范化结果的序列化同样移出主线程——大库 store.json（上限 256MB）
+    // 的 stringify 在主线程会持续占用事件循环数百 ms 到秒级；紧凑格式与
+    // 缩进格式语义等价，仅磁盘字节差异
+    const sanitizedText = (await serializeJsonOffThread(sanitized)).text
     const sourceCount =
       parsed &&
       typeof parsed === 'object' &&
@@ -218,7 +222,8 @@ async function restoreLibraryLocked(
       const normalizedSettings = normalizeLibrarySettings(parsedSettings)
       await fs.writeFile(
         path.join(tmpDir, LIB_SETTINGS_FILE),
-        JSON.stringify(normalizedSettings, null, 2),
+        // O6：与 store.json 同一卸载口径，复用单例 worker
+        (await serializeJsonOffThread(normalizedSettings)).text,
       )
       settingsRestored = true
     }

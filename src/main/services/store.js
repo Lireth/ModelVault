@@ -96,6 +96,7 @@ export {
   flushStoreSave,
   flushStoreSaveBounded,
   setFlushAwaitTimeoutForTests,
+  getStorePersistenceStatus,
   switchDataRoot,
   getSwitchFlushTimeoutMs,
   setSwitchFlushTimeoutForTests,
