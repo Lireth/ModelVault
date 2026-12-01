@@ -8,7 +8,7 @@ import {
   backoffMs,
 } from '../utils'
 import { atomicWriteFile } from './atomic-write'
-import { notifyStoreSaveError } from './store-events'
+import { getLastStoreSaveError, notifyStoreSaveError } from './store-events'
 import { isUnsafeModelKey } from './store-meta-normalize'
 import { removeJournalDir } from './store-meta-journal'
 import { metaState } from './store-meta-state'
@@ -521,6 +521,32 @@ export async function flushStoreSave() {
     const tail = saveChainTail
     await tail
     if (saveChainTail === tail) return
+  }
+}
+
+/**
+ * 持久化状态快照（O16 持久化状态中心）：经 models:persistenceStatus 通道
+ * 供渲染层浮条展示「标注数据是否已安全落盘」。口径：
+ * - dirtyKeys：内存已变更但尚未写入任何磁盘介质（防抖窗口/写失败滞留）；
+ * - journalEntries：已写入增量日志（已持久化、加载时可回放）但未合并进
+ *   store.json 快照——不代表会丢，仅说明快照落后；
+ * - loadUnavailable：写入保护中（O1 fail-closed），本根一切落盘暂停；
+ * - retryPaused：写盘连续失败超过上限，自动重试已暂停（编辑/退出仍会尝试）；
+ * - lastErrorAt/lastErrorMessage：最近一次持久化失败快照（store-events 记录）。
+ * @returns {{dirtyKeys: number, journalEntries: number, loadUnavailable: boolean,
+ *   saveRetryFailures: number, retryPaused: boolean, lastErrorAt: number,
+ *   lastErrorMessage: string}}
+ */
+export function getStorePersistenceStatus() {
+  const lastError = getLastStoreSaveError()
+  return {
+    dirtyKeys: metaState.dirtyKeys.size,
+    journalEntries: metaState.journalEntryCount,
+    loadUnavailable: metaState.loadUnavailable,
+    saveRetryFailures: metaState.saveRetryFailures,
+    retryPaused: metaState.saveRetryFailures > SAVE_RETRY_MAX_FAILURES,
+    lastErrorAt: lastError.at,
+    lastErrorMessage: lastError.message,
   }
 }
 

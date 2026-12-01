@@ -1,6 +1,6 @@
 /** 元数据域通道 schema（标注/批量标记/跨库传输/标签管理） */
 
-import { vArr, vBool, vInt, vObj, vStr } from './rules'
+import { vArr, vBool, vInt, vObj, vStr, vVoid } from './rules'
 import { ID, MAX_TRANSFER_IDS } from './constants'
 import { MAX_BATCH_META_IDS } from '../app-enums'
 
@@ -118,4 +118,6 @@ export const META_SCHEMAS = {
   'models:removeTag': vObj({
     fields: { tag: vStr({ required: true, max: 32 }) },
   }),
+  // O16 持久化状态中心：无 payload，返回待落盘/写入保护状态快照
+  'models:persistenceStatus': vVoid(),
 }

@@ -108,8 +108,19 @@ describe('startCivitaiQueue 正常执行', () => {
     await startAccepted()
 
     expect(api.models.civitaiIdentify).toHaveBeenCalledTimes(2)
-    expect(api.models.civitaiIdentify).toHaveBeenCalledWith('a', true)
-    expect(api.models.civitaiIdentify).toHaveBeenCalledWith('b', true)
+    // O8：队列识别附带取消令牌（第 4 参 opId），fillMissing 仍为 true
+    expect(api.models.civitaiIdentify).toHaveBeenCalledWith(
+      'a',
+      true,
+      false,
+      expect.any(String),
+    )
+    expect(api.models.civitaiIdentify).toHaveBeenCalledWith(
+      'b',
+      true,
+      false,
+      expect.any(String),
+    )
     const ma = state.models.find((m) => m.id === 'a')
     expect(ma.civitaiUrl).toBe('https://civitai.red/models/a')
     expect(ma.triggerWords).toBe('tw')

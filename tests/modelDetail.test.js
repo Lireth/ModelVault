@@ -2,6 +2,14 @@
 import { describe, it, expect, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import ModelDetail from '../src/renderer/src/components/ModelDetail.vue'
+// O13：宿主的五个面板为 defineAsyncComponent——测试文件静态导入使模块
+// 注册表预热，挂载时的动态导入命中缓存后在微任务内即解析，flushPromises
+// 即可等待挂载（冷加载需多个宏任务轮次，时间敏感断言会竞态）
+import '../src/renderer/src/components/detail/AutoInfoPanel.vue'
+import '../src/renderer/src/components/detail/CivitaiPanel.vue'
+import '../src/renderer/src/components/detail/CompatibilityPanel.vue'
+import '../src/renderer/src/components/detail/CoverPanel.vue'
+import '../src/renderer/src/components/detail/MetaForm.vue'
 import {
   acceptConfirm,
   openAdjacentDetail,
@@ -63,9 +71,14 @@ function selectModel(overrides = {}) {
 /**
  * 挂载详情页：整体 UI 位于 <Teleport to="body">，VTU 的 wrapper.find 触达
  * 传送后节点——以 Teleport 桩令其内联渲染（查询仍走组件树）。
+ * O13：五个面板为 defineAsyncComponent，挂载后等待动态模块解析与
+ * 子组件挂载完成再返回（两级 flush：模块加载 + 渲染提交）。
  */
-function mountDetail() {
-  return mount(ModelDetail, { global: { stubs: { Teleport: true } } })
+async function mountDetail() {
+  const wrapper = mount(ModelDetail, { global: { stubs: { Teleport: true } } })
+  await flushPromises()
+  await flushPromises()
+  return wrapper
 }
 
 /** 保存按钮（表单操作区主按钮） */
@@ -89,7 +102,7 @@ describe('ModelDetail 表单填充与脏检测（C8）', () => {
         resMax: 1024,
       },
     })
-    const wrapper = mountDetail()
+    const wrapper = await mountDetail()
     await flushPromises()
     // 数值字段按 params 填充（输入框 min/max 与 PARAM_LIMITS 同源，可定位）
     expect(wrapper.find('input[min="1"][max="200"]').element.value).toBe('28')
@@ -107,7 +120,7 @@ describe('ModelDetail 表单填充与脏检测（C8）', () => {
 
   it('分类标签只读展示：大模型自动标注为基底模型，不可点击更改', async () => {
     selectModel({ type: 'checkpoint', subCategory: 'base' })
-    const wrapper = mountDetail()
+    const wrapper = await mountDetail()
     await flushPromises()
     const locked = wrapper.findAll('.subcat-chip.locked')
     expect(locked).toHaveLength(1)
@@ -120,7 +133,7 @@ describe('ModelDetail 表单填充与脏检测（C8）', () => {
 
   it('分类标签只读展示：未分配时显示自动匹配提示', async () => {
     selectModel({ type: 'lora', subCategory: '' })
-    const wrapper = mountDetail()
+    const wrapper = await mountDetail()
     await flushPromises()
     expect(wrapper.findAll('.subcat-chip')).toHaveLength(0)
     expect(wrapper.text()).toContain('未分配')
@@ -129,7 +142,7 @@ describe('ModelDetail 表单填充与脏检测（C8）', () => {
 
   it('修改任一字段即置脏（state.detailDirty 同步，供切换前确认）', async () => {
     selectModel()
-    const wrapper = mountDetail()
+    const wrapper = await mountDetail()
     await flushPromises()
     await wrapper.find('input[maxlength="100"]').setValue('新备注名')
     expect(state.detailDirty).toBe(true)
@@ -138,7 +151,7 @@ describe('ModelDetail 表单填充与脏检测（C8）', () => {
 
   it('同一模型引用替换（收藏/缩略图补齐）且表单有编辑时保留编辑不重填', async () => {
     const m = selectModel({ alias: '原值' })
-    const wrapper = mountDetail()
+    const wrapper = await mountDetail()
     await flushPromises()
     const aliasInput = wrapper.find('input[maxlength="100"]')
     await aliasInput.setValue('我的修改')
@@ -155,7 +168,7 @@ describe('ModelDetail 表单填充与脏检测（C8）', () => {
 describe('ModelDetail 参数校验与保存', () => {
   it('采样步数超范围：toast 错误且不调用保存 IPC', async () => {
     selectModel()
-    const wrapper = mountDetail()
+    const wrapper = await mountDetail()
     await flushPromises()
     await wrapper.find('input[min="1"][max="200"]').setValue('999')
     await saveBtn(wrapper).trigger('click')
@@ -170,7 +183,7 @@ describe('ModelDetail 参数校验与保存', () => {
 
   it('CFG 最小值大于最大值：toast 错误且不调用保存 IPC', async () => {
     selectModel()
-    const wrapper = mountDetail()
+    const wrapper = await mountDetail()
     await flushPromises()
     const cfgInputs = wrapper.findAll('.range-inputs input')
     await cfgInputs[0].setValue('8')
@@ -185,7 +198,7 @@ describe('ModelDetail 参数校验与保存', () => {
 
   it('分辨率最小值大于最大值：toast 错误且不调用保存 IPC', async () => {
     selectModel()
-    const wrapper = mountDetail()
+    const wrapper = await mountDetail()
     await flushPromises()
     const resInputs = wrapper.findAll('.form-grid input[min="16"]')
     await resInputs[0].setValue('2048')
@@ -218,7 +231,7 @@ describe('ModelDetail 参数校验与保存', () => {
         triggerWords: '1girl, solo',
       },
     })
-    const wrapper = mountDetail()
+    const wrapper = await mountDetail()
     await flushPromises()
     await wrapper.find('input[maxlength="100"]').setValue('新备注名')
     await saveBtn(wrapper).trigger('click')
@@ -250,7 +263,7 @@ describe('ModelDetail 参数校验与保存', () => {
   it('保存 IPC reject：toast 错误且保持脏状态可重试', async () => {
     selectModel()
     window.api.models.saveModelData.mockRejectedValue(new Error('磁盘错误'))
-    const wrapper = mountDetail()
+    const wrapper = await mountDetail()
     await flushPromises()
     await wrapper.find('input[maxlength="100"]').setValue('x')
     await saveBtn(wrapper).trigger('click')
@@ -264,7 +277,7 @@ describe('ModelDetail 参数校验与保存', () => {
 describe('ModelDetail 关闭保护与快捷操作', () => {
   it('ESC 关闭详情（非脏时直接关闭）', async () => {
     selectModel()
-    const wrapper = mountDetail()
+    const wrapper = await mountDetail()
     await flushPromises()
     window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
     await flushPromises()
@@ -274,7 +287,7 @@ describe('ModelDetail 关闭保护与快捷操作', () => {
 
   it('ESC 且有未保存修改：先确认，取消则保持打开', async () => {
     selectModel()
-    const wrapper = mountDetail()
+    const wrapper = await mountDetail()
     await flushPromises()
     await wrapper.find('input[maxlength="100"]').setValue('未保存')
     window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
@@ -288,7 +301,7 @@ describe('ModelDetail 关闭保护与快捷操作', () => {
 
   it('ESC 确认后关闭详情', async () => {
     selectModel()
-    const wrapper = mountDetail()
+    const wrapper = await mountDetail()
     await flushPromises()
     await wrapper.find('input[maxlength="100"]').setValue('未保存')
     window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
@@ -301,7 +314,7 @@ describe('ModelDetail 关闭保护与快捷操作', () => {
 
   it('ESC 确认关闭后 detailDirty 同步清除，下次打开不再误弹确认（FIX-9）', async () => {
     selectModel()
-    const wrapper = mountDetail()
+    const wrapper = await mountDetail()
     await flushPromises()
     await wrapper.find('input[maxlength="100"]').setValue('未保存')
     expect(state.detailDirty).toBe(true)
@@ -329,7 +342,7 @@ describe('ModelDetail 关闭保护与快捷操作', () => {
       const m = state.models[0]
       return Promise.resolve({ meta: { ...m, ...payload } })
     })
-    const wrapper = mountDetail()
+    const wrapper = await mountDetail()
     await flushPromises()
     await wrapper.find('.fav-toggle').trigger('click')
     await settle()
@@ -360,7 +373,7 @@ describe('ModelDetail 关闭保护与快捷操作', () => {
       value: { writeText },
       configurable: true,
     })
-    const wrapper = mountDetail()
+    const wrapper = await mountDetail()
     await flushPromises()
     await wrapper.find('.trigger-row .btn').trigger('click')
     await settle()
@@ -374,7 +387,7 @@ describe('焦点管理与健康警示（O10/F6）', () => {
     // 组件常驻挂载（与真实应用一致）：先挂载（无选中），焦点 watch 在
     // 此后的 null→model 转变中触发——其他用例「先选中后挂载」路径下
     // 挂载时 selectedModel 已有值，watch 不会触发
-    const wrapper = mountDetail()
+    const wrapper = await mountDetail()
     // jsdom 限制：未连入 document 的元素 focus() 不生效，须真实挂载
     document.body.appendChild(wrapper.element)
     await flushPromises()
@@ -404,14 +417,14 @@ describe('焦点管理与健康警示（O10/F6）', () => {
 
   it('suspect 模型显示损坏警示条，健康模型不显示（F6）', async () => {
     selectModel({ suspect: true })
-    const wrapper = mountDetail()
+    const wrapper = await mountDetail()
     await flushPromises()
     expect(wrapper.find('.suspect-warn').exists()).toBe(true)
     wrapper.unmount()
 
     state.selectedId = null
     selectModel({ suspect: false })
-    const wrapper2 = mountDetail()
+    const wrapper2 = await mountDetail()
     await flushPromises()
     expect(wrapper2.find('.suspect-warn').exists()).toBe(false)
     wrapper2.unmount()
@@ -424,7 +437,7 @@ describe('ModelDetail 自由标签编辑器（F-5）', () => {
     window.api.models.setModelTags = vi
       .fn()
       .mockResolvedValue({ meta: { tags: ['基础', '赛博朋克'] } })
-    const wrapper = mountDetail()
+    const wrapper = await mountDetail()
     await flushPromises()
 
     const input = wrapper.find('.tag-input')
@@ -447,7 +460,7 @@ describe('ModelDetail 自由标签编辑器（F-5）', () => {
     window.api.models.setModelTags = vi
       .fn()
       .mockResolvedValue({ meta: { tags: ['赛博朋克'] } })
-    const wrapper = mountDetail()
+    const wrapper = await mountDetail()
     await flushPromises()
 
     await wrapper.findAll('.tag-remove')[0].trigger('click')
@@ -466,7 +479,7 @@ describe('ModelDetail 显示名（备注名）快速编辑', () => {
     window.api.models.saveModelData = vi
       .fn()
       .mockResolvedValue({ meta: { alias: '新备注名' } })
-    const wrapper = mountDetail()
+    const wrapper = await mountDetail()
     await flushPromises()
 
     const btn = wrapper.findAll('button').find((b) => b.text() === '备注名')
@@ -500,7 +513,7 @@ describe('ModelDetail 显示名（备注名）快速编辑', () => {
     window.api.models.saveModelData = vi
       .fn()
       .mockResolvedValue({ meta: { alias: '' } })
-    const wrapper = mountDetail()
+    const wrapper = await mountDetail()
     await flushPromises()
 
     const btn = wrapper.findAll('button').find((b) => b.text() === '备注名')
@@ -522,7 +535,7 @@ describe('ModelDetail 显示名（备注名）快速编辑', () => {
 
   it('禁用模型同样可编辑备注名（不涉及文件操作）', async () => {
     selectModel({ disabled: true })
-    const wrapper = mountDetail()
+    const wrapper = await mountDetail()
     await flushPromises()
     const btn = wrapper.findAll('button').find((b) => b.text() === '备注名')
     expect(btn.element.disabled).toBe(false)
@@ -559,7 +572,7 @@ describe('详情使用轨迹（F3）', () => {
 
   it('详情展示使用摘要：从未打开 / 最近打开与次数', async () => {
     selectModel()
-    const wrapper = mountDetail()
+    const wrapper = await mountDetail()
     await flushPromises()
     expect(wrapper.find('.usage-info').text()).toBe('尚未打开')
     wrapper.unmount()
@@ -567,7 +580,7 @@ describe('详情使用轨迹（F3）', () => {
     const now = Date.now()
     replaceModels([makeDetailModel('m1', { lastOpenedAt: now, openCount: 3 })])
     state.selectedId = 'm1'
-    const wrapper2 = mountDetail()
+    const wrapper2 = await mountDetail()
     await flushPromises()
     expect(wrapper2.find('.usage-info').text()).toContain('最近打开')
     expect(wrapper2.find('.usage-info').text()).toContain('共 3 次')
@@ -627,7 +640,7 @@ describe('详情页序列导航（FEA-01）', () => {
 
   it('详情头部渲染 ‹ 位置 › 导航组：端点按钮禁用，点击切换（FEA-01）', async () => {
     setupThree()
-    const wrapper = mountDetail()
+    const wrapper = await mountDetail()
     await flushPromises()
     const nav = wrapper.find('.detail-nav')
     expect(nav.exists()).toBe(true)
@@ -648,7 +661,7 @@ describe('详情页序列导航（FEA-01）', () => {
 
   it('单模型（total=1）不渲染导航组', async () => {
     selectModel()
-    const wrapper = mountDetail()
+    const wrapper = await mountDetail()
     await flushPromises()
     expect(wrapper.find('.detail-nav').exists()).toBe(false)
     wrapper.unmount()

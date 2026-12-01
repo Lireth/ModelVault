@@ -1,10 +1,20 @@
 <script setup>
-import { computed, nextTick, ref, watch } from 'vue'
-import AutoInfoPanel from './detail/AutoInfoPanel.vue'
-import CivitaiPanel from './detail/CivitaiPanel.vue'
-import CompatibilityPanel from './detail/CompatibilityPanel.vue'
-import CoverPanel from './detail/CoverPanel.vue'
-import MetaForm from './detail/MetaForm.vue'
+import { computed, defineAsyncComponent, nextTick, ref, watch } from 'vue'
+// 详情页重组件按需加载（O13）：面板骨架与焦点管理保持同步挂载（关闭时
+// 焦点归还时序不变，与 App.vue OP-01 同口径），五个重组件的模块代码延迟到
+// 首次打开详情页才解析执行——启动期首包不再包含封面/识别/自动信息/
+// 兼容性/表单面板
+const AutoInfoPanel = defineAsyncComponent(
+  () => import('./detail/AutoInfoPanel.vue'),
+)
+const CivitaiPanel = defineAsyncComponent(
+  () => import('./detail/CivitaiPanel.vue'),
+)
+const CompatibilityPanel = defineAsyncComponent(
+  () => import('./detail/CompatibilityPanel.vue'),
+)
+const CoverPanel = defineAsyncComponent(() => import('./detail/CoverPanel.vue'))
+const MetaForm = defineAsyncComponent(() => import('./detail/MetaForm.vue'))
 import { useDialogFocus } from '../composables/useDialogFocus'
 import {
   closeDetail,

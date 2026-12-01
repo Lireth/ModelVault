@@ -40,12 +40,28 @@ export const unidentifiedCivitaiCount = computed(
 )
 
 /**
+ * 在途识别的取消令牌（O8）：队列每轮识别附带 opId，取消时除标志位外经
+ * models:cancelOp 中止在途反查——否则当前项要等哈希/网络/退避全部走完，
+ * 取消最长可延迟数分钟（429 退避至 90s/请求）。
+ * @type {string | null}
+ */
+let queueOpId = null
+
+/** 生成取消令牌（crypto 不可用时退化为时间戳+随机数，仅作唯一性用） */
+function genOpId() {
+  return typeof crypto !== 'undefined' && crypto.randomUUID
+    ? crypto.randomUUID()
+    : `${Date.now()}-${Math.random()}`
+}
+
+/**
  * 请求识别单个模型（队列专用：识别 + 同次补全空缺），异常归一为 error
  * @param {string} id 模型 id
+ * @param {string} opId 取消令牌（O8）
  */
-async function identifyOne(id) {
+async function identifyOne(id, opId) {
   try {
-    return await window.api.models.civitaiIdentify(id, true)
+    return await window.api.models.civitaiIdentify(id, true, false, opId)
   } catch (err) {
     return { error: errorMessage(err) || 'IPC 异常' }
   }
@@ -91,6 +107,9 @@ export async function startCivitaiQueue() {
   q.failed = 0
   q.current = ''
   q.cancelRequested = false
+  // O8：整队共用一个取消令牌（串行执行，同时只有一个在途反查；
+  // cancelOp 命中的是当前在途项的控制器）
+  queueOpId = genOpId()
   let consecutiveFailures = 0
   let stoppedByFailures = false
   try {
@@ -105,8 +124,14 @@ export async function startCivitaiQueue() {
         continue
       }
       q.current = m.alias || m.name || ''
-      const res = await identifyOne(id)
+      const res = await identifyOne(id, queueOpId)
       q.done += 1
+      // O8：在途项被取消中止（主进程返回 {canceled:true}）——当前项未
+      // 处理完不计入 done，随「已取消」路径汇总
+      if (res.canceled) {
+        q.done -= 1
+        break
+      }
       if (res.error) {
         q.failed += 1
         consecutiveFailures += 1
@@ -151,6 +176,7 @@ export async function startCivitaiQueue() {
     q.running = false
     q.current = ''
     q.cancelRequested = false
+    queueOpId = null
   }
 
   const summary = `识别 ${q.ok} 个（补全标注 ${q.filled} 个）、未收录 ${q.notFound} 个`
@@ -175,8 +201,15 @@ export async function startCivitaiQueue() {
   )
 }
 
-/** 请求取消在途队列（浮条按钮/Esc）：已完成部分保留 */
+/** 请求取消在途队列（浮条按钮/Esc）：标志位 + 中止在途反查（O8），已完成部分保留 */
 export function cancelCivitaiQueue() {
   const q = state.civitaiQueue
-  if (q.running) q.cancelRequested = true
+  if (q.running) {
+    q.cancelRequested = true
+    if (queueOpId) {
+      window.api.models.cancelOp(queueOpId).catch(() => {
+        /* 取消通道异常不影响队列收尾（结果由识别响应兜底） */
+      })
+    }
+  }
 }
