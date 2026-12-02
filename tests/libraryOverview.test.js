@@ -7,9 +7,14 @@ import logger from '../src/main/logger'
 import {
   buildLibraryOverview,
   collectLibraryOverview,
+  getLibraryOverviewCacheStatsForTests,
   normalizeLibraryRoots,
+  resetLibraryOverviewCacheForTests,
 } from '../src/main/services/library-overview'
-import { writeLibraryIndex } from '../src/main/services/library-index'
+import {
+  updateLibraryIndex,
+  writeLibraryIndex,
+} from '../src/main/services/library-index'
 import {
   loadData,
   setDataRoot,
@@ -155,6 +160,7 @@ describe('collectLibraryOverview 集成（只读聚合与回退）', () => {
     rootA = await fs.mkdtemp(path.join(os.tmpdir(), 'modelvault-ov-a-'))
     rootB = await fs.mkdtemp(path.join(os.tmpdir(), 'modelvault-ov-b-'))
     roots.push(rootA, rootB)
+    resetLibraryOverviewCacheForTests()
     setDataRoot(rootA)
     await loadData()
     await updateSettings({
@@ -240,6 +246,96 @@ describe('collectLibraryOverview 集成（只读聚合与回退）', () => {
     expect(
       warnings.some((w) => w.includes('未找到本地索引，已使用元数据统计')),
     ).toBe(true)
+  })
+
+  it('概览条目按索引签名缓存：重复打开复用，索引更新后自动刷新', async () => {
+    await writeLibraryIndex(rootA, {
+      models: [
+        {
+          id: path.join(rootA, 'a1.safetensors'),
+          name: 'a1.safetensors',
+          type: 'lora',
+          size: 10,
+          mtimeMs: 1,
+          hash: 'h1',
+        },
+      ],
+    })
+
+    const first = await collectLibraryOverview()
+    expect(libOf(first.overview, rootA).models).toBe(1)
+    const stats = getLibraryOverviewCacheStatsForTests()
+    expect(stats.sources).toBeGreaterThanOrEqual(1)
+    expect(stats.models).toBeGreaterThanOrEqual(1)
+
+    // 索引未变化：重复打开复用缓存条目，结果一致
+    const second = await collectLibraryOverview()
+    expect(libOf(second.overview, rootA).source).toBe('index')
+    expect(libOf(second.overview, rootA).models).toBe(1)
+
+    // 索引内容更新（mtime/size 变化）：签名失效并读到新清单
+    await writeLibraryIndex(rootA, {
+      models: [
+        {
+          id: path.join(rootA, 'a1.safetensors'),
+          name: 'a1.safetensors',
+          type: 'lora',
+          size: 10,
+          mtimeMs: 1,
+          hash: 'h1',
+        },
+        {
+          id: path.join(rootA, 'a2.safetensors'),
+          name: 'a2.safetensors',
+          type: 'lora',
+          size: 20,
+          mtimeMs: 1,
+          hash: 'h2',
+        },
+      ],
+    })
+    const third = await collectLibraryOverview()
+    expect(libOf(third.overview, rootA).models).toBe(2)
+  })
+
+  it('追加增量日志（index.json 未变）后概览缓存失效并反映最新清单', async () => {
+    await writeLibraryIndex(rootA, {
+      models: [
+        {
+          id: path.join(rootA, 'j1.safetensors'),
+          name: 'j1.safetensors',
+          type: 'lora',
+          size: 10,
+          mtimeMs: 1,
+          hash: 'j1',
+        },
+      ],
+    })
+    const first = await collectLibraryOverview()
+    expect(libOf(first.overview, rootA).models).toBe(1)
+
+    const indexFile = path.join(rootA, '.modelvault', 'index.json')
+    const before = await fs.stat(indexFile)
+    // O9：局部变更只追加增量日志，index.json 本身不变
+    await updateLibraryIndex(rootA, {
+      upsertModels: [
+        {
+          id: path.join(rootA, 'j2.safetensors'),
+          name: 'j2.safetensors',
+          type: 'lora',
+          size: 5,
+          mtimeMs: 1,
+          hash: 'j2',
+        },
+      ],
+    })
+    const after = await fs.stat(indexFile)
+    expect(after.mtimeMs).toBe(before.mtimeMs)
+    expect(after.size).toBe(before.size)
+
+    // 签名包含增量日志批次：概览缓存失效并读到最新清单
+    const second = await collectLibraryOverview()
+    expect(libOf(second.overview, rootA).models).toBe(2)
   })
 
   it('异常索引记录防御：库外路径回退文件名、非数值 size 归零', async () => {

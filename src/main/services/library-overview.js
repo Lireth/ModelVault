@@ -2,7 +2,7 @@ import fs from 'node:fs/promises'
 import path from 'node:path'
 import logger from '../logger'
 import { relativeWithin } from '../utils'
-import { readLibraryIndex } from './library-index'
+import { getLibraryIndexSignature, readLibraryIndex } from './library-index'
 import { getCurrentRoot, getDataFilePath } from './store-paths'
 import { parseJsonOffThread } from './json-serializer'
 import { getSettings } from './store-settings'
@@ -333,6 +333,105 @@ export function buildLibraryOverview(libraries, now = Date.now()) {
 }
 
 /**
+ * 概览条目缓存（PERF）：跨库总览每次打开都要读各库索引——单库索引可达
+ * 数十 MB，逐库整份解析是打开等待的主要成本。这里按「库根 + 来源 + 数据源
+ * 签名」缓存投影后的精简条目（只含统计所需字段），签名未变时直接复用，
+ * 重复打开不再重复读盘与解析。
+ *
+ * 失效判据：索引来源用 index.json 的 mtime+size 与增量日志最大批次名
+ * （O9 追加日志不改 mtime，必须一并纳入）；元数据来源用 store.json 的
+ * mtime+size。缓存对象只读复用（消费方不改写条目）。
+ *
+ * 容量：按「库根 + 来源」LRU 保留最多 8 组，且总量不超过 6 万条模型条目，
+ * 避免多库大索引长期驻留占满内存（条目为精简结构，单条约百余字节）。
+ */
+const OVERVIEW_CACHE_MAX_SOURCES = 8
+const OVERVIEW_CACHE_MAX_MODELS = 60000
+
+/** @type {Map<string, {sig: string, entries: OverviewEntry[], savedAt: number}>} */
+const overviewEntryCache = new Map()
+/** 缓存内模型条目总数（与 Map 同步维护，用于总量裁剪） */
+let overviewCacheModels = 0
+
+/** 缓存键：库根（小写）+ 来源（index/store）
+ * @param {string} root 模型库根目录
+ * @param {'index'|'store'} source 数据来源
+ * @returns {string}
+ */
+function overviewCacheKey(root, source) {
+  return `${String(root).toLowerCase()}\u0000${source}`
+}
+
+/**
+ * 读取缓存条目（签名一致才命中，命中时刷新 LRU 位置）。
+ * @param {string} root 模型库根目录
+ * @param {'index'|'store'} source 数据来源
+ * @param {string} sig 数据源签名（空串表示不可缓存）
+ * @returns {{entries: OverviewEntry[], savedAt: number}|null}
+ */
+function readOverviewCache(root, source, sig) {
+  if (!sig) return null
+  const key = overviewCacheKey(root, source)
+  const cached = overviewEntryCache.get(key)
+  if (!cached || cached.sig !== sig) return null
+  overviewEntryCache.delete(key)
+  overviewEntryCache.set(key, cached)
+  return cached
+}
+
+/**
+ * 写入缓存条目并按「来源数 + 模型条目总量」双上限淘汰最久未用。
+ * @param {string} root 模型库根目录
+ * @param {'index'|'store'} source 数据来源
+ * @param {string} sig 数据源签名（空串表示不缓存）
+ * @param {OverviewEntry[]} entries 精简条目
+ * @param {number} savedAt 数据源保存时间
+ */
+function writeOverviewCache(root, source, sig, entries, savedAt) {
+  if (!sig) return
+  const key = overviewCacheKey(root, source)
+  const existing = overviewEntryCache.get(key)
+  if (existing) overviewCacheModels -= existing.entries.length
+  overviewEntryCache.delete(key)
+  overviewEntryCache.set(key, { sig, entries, savedAt })
+  overviewCacheModels += entries.length
+  while (
+    overviewEntryCache.size > 0 &&
+    (overviewEntryCache.size > OVERVIEW_CACHE_MAX_SOURCES ||
+      overviewCacheModels > OVERVIEW_CACHE_MAX_MODELS)
+  ) {
+    const oldestKey = overviewEntryCache.keys().next().value
+    const oldest = overviewEntryCache.get(/** @type {string} */ (oldestKey))
+    if (oldest) overviewCacheModels -= oldest.entries.length
+    overviewEntryCache.delete(/** @type {string} */ (oldestKey))
+  }
+}
+
+/** 清空概览条目缓存（仅供单元测试隔离使用；生产代码严禁调用） */
+export function resetLibraryOverviewCacheForTests() {
+  overviewEntryCache.clear()
+  overviewCacheModels = 0
+}
+
+/** 当前缓存规模（仅供单元测试使用） */
+export function getLibraryOverviewCacheStatsForTests() {
+  return { sources: overviewEntryCache.size, models: overviewCacheModels }
+}
+
+/** store.json 的数据源签名（缺失/不是文件时为空串，表示不缓存）
+ * @param {string} root 模型库根目录
+ * @returns {Promise<string>}
+ */
+async function storeSourceSignature(root) {
+  try {
+    const stat = await fs.stat(getDataFilePath(root))
+    return stat.isFile() ? `${stat.mtimeMs}:${stat.size}` : ''
+  } catch {
+    return ''
+  }
+}
+
+/**
  * 读取全部库并生成总览报告（IPC 入口）。
  * @returns {Promise<{overview: object, warnings: string[]}>}
  */
@@ -346,7 +445,8 @@ export async function collectLibraryOverview() {
   const warnings = []
   const libraries = []
 
-  // 顺序读取：单个索引可达数十 MB，并行读取会让内存峰值随库数量线性放大
+  // 顺序读取：单个索引可达数十 MB，并行读取会让内存峰值随库数量线性放大。
+  // 重复打开的整份解析成本由 overviewEntryCache 承担：签名未变时零读盘复用
   for (const root of roots) {
     const exists = await fs
       .stat(root)
@@ -360,20 +460,46 @@ export async function collectLibraryOverview() {
     if (!exists) {
       warnings.push(`库目录不可访问，已跳过统计：${root}`)
     } else {
-      const index = await readLibraryIndex(root)
-      if (index) {
-        models = index.models.map((record) => indexEntry(root, record))
+      const indexSig = await getLibraryIndexSignature(root)
+      const indexKey = indexSig
+        ? `${indexSig.fileSig.mtimeMs}:${indexSig.fileSig.size}:${indexSig.journal}`
+        : ''
+      const cachedIndex = readOverviewCache(root, 'index', indexKey)
+      if (cachedIndex) {
+        models = cachedIndex.entries
         source = 'index'
-        savedAt = index.savedAt
+        savedAt = cachedIndex.savedAt
       } else {
-        const store = await readStoreEntries(root)
-        if (store) {
-          models = store.entries
-          source = 'store'
-          savedAt = store.savedAt
-          warnings.push(`未找到本地索引，已使用元数据统计（容量未知）：${root}`)
+        const index = await readLibraryIndex(root)
+        if (index) {
+          models = index.models.map((record) => indexEntry(root, record))
+          source = 'index'
+          savedAt = index.savedAt
+          writeOverviewCache(root, 'index', indexKey, models, savedAt)
         } else {
-          warnings.push(`库内缺少本地索引与元数据，无法统计：${root}`)
+          // 索引缺失：回退元数据（容量未知），同样按 store.json 签名缓存
+          const storeSig = await storeSourceSignature(root)
+          const cachedStore = readOverviewCache(root, 'store', storeSig)
+          if (cachedStore) {
+            models = cachedStore.entries
+            source = 'store'
+            savedAt = cachedStore.savedAt
+          } else {
+            const store = await readStoreEntries(root)
+            if (store) {
+              models = store.entries
+              source = 'store'
+              savedAt = store.savedAt
+              writeOverviewCache(root, 'store', storeSig, models, savedAt)
+            }
+          }
+          if (source === 'store') {
+            warnings.push(
+              `未找到本地索引，已使用元数据统计（容量未知）：${root}`,
+            )
+          } else {
+            warnings.push(`库内缺少本地索引与元数据，无法统计：${root}`)
+          }
         }
       }
     }
