@@ -4,6 +4,7 @@ import {
   getMetaMapByAbsPath,
   getModelMeta,
   getStorePersistenceStatus,
+  repairMetaStore,
   setModelMeta,
   setModelMetaMany,
 } from '../../services/store'
@@ -355,4 +356,10 @@ export function registerMetaHandlers() {
   // 写入保护」状态——防抖落盘在保存响应之后异步发生，失败仅经 toast 一闪
   // 而过（B1），用户对「标注尚未安全落盘」长期零感知；本通道让状态可查询
   wrapHandler('models:persistenceStatus', () => getStorePersistenceStatus())
+
+  // 元数据存储修复（O1 损坏恢复流程）：增量日志批次损坏被隔离后，按内存中
+  // 的健康状态重建全量快照并清理日志目录，把「半残日志」收敛回单一干净快照
+  wrapHandler('models:repairMetaStore', () => repairMetaStore(), {
+    errorPrefix: '元数据修复失败',
+  })
 }

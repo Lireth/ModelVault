@@ -31,6 +31,7 @@ import {
   reloadLibrarySettings,
   removeModelMeta,
   renameModelMeta,
+  repairMetaStore,
   resetSettingsSaveRetryForTests,
   resolveCover,
   saveStoreNow,
@@ -688,6 +689,113 @@ describe('持久化状态快照（O16 持久化状态中心）', () => {
       discardDebouncedSave()
       setStoreSaveErrorListener(null)
       await fs.rm(dataDir, { force: true })
+    }
+  })
+})
+
+describe('增量日志损坏恢复（O1 repairMetaStore）', () => {
+  it('隔离损坏批次后可按内存健康状态重建快照', async () => {
+    const dataDir = path.join(root, '.modelvault')
+    const journalDir = path.join(dataDir, 'journal')
+    await fs.mkdir(journalDir, { recursive: true })
+    await fs.writeFile(
+      path.join(dataDir, 'store.json'),
+      JSON.stringify({
+        version: 1,
+        journalSeq: 0,
+        models: { 'snap.safetensors': { alias: '快照' } },
+      }),
+      'utf-8',
+    )
+    await fs.writeFile(
+      path.join(journalDir, 'delta-000000000001.json'),
+      JSON.stringify({
+        seq: 1,
+        entries: [
+          { op: 'set', key: 'good.safetensors', meta: { alias: '增量' } },
+        ],
+      }),
+      'utf-8',
+    )
+    await fs.writeFile(
+      path.join(journalDir, 'delta-000000000002.json'),
+      '{broken',
+      'utf-8',
+    )
+
+    await loadData()
+
+    // 加载后：健康批次已回放、损坏批次已隔离并登记（O1 用户可感知）
+    expect(metaState.data.models['good.safetensors'].alias).toBe('增量')
+    expect(metaState.journalQuarantined).toEqual(['delta-000000000002.json'])
+    expect(getStorePersistenceStatus().journalQuarantined).toBe(1)
+
+    const res = await repairMetaStore()
+    expect(res.repaired).toBe(true)
+    // 修复后：日志目录清理、隔离记录清零、磁盘快照包含回放结果
+    await expect(fs.access(journalDir)).rejects.toThrow()
+    expect(getStorePersistenceStatus().journalQuarantined).toBe(0)
+    expect(getStorePersistenceStatus().dirtyKeys).toBe(0)
+    const onDisk = JSON.parse(
+      await fs.readFile(path.join(dataDir, 'store.json'), 'utf-8'),
+    )
+    expect(onDisk.models['snap.safetensors'].alias).toBe('快照')
+    expect(onDisk.models['good.safetensors'].alias).toBe('增量')
+  })
+
+  it('存储暂不可读时拒绝修复（防空数据覆盖磁盘）', async () => {
+    const storeFile = path.join(root, '.modelvault', 'store.json')
+    await fs.mkdir(path.join(root, '.modelvault'), { recursive: true })
+    await fs.writeFile(storeFile, JSON.stringify({ version: 1, models: {} }))
+    metaState.loadUnavailable = true
+    try {
+      const res = await repairMetaStore()
+      expect(res.error).toContain('暂不可读')
+      // 磁盘文件未被覆盖
+      expect(JSON.parse(await fs.readFile(storeFile, 'utf-8')).version).toBe(1)
+    } finally {
+      metaState.loadUnavailable = false
+    }
+  })
+})
+
+describe('磁盘空间不足降级（O2）', () => {
+  it('快照前空间预检不通过时保留脏数据并标记 diskFull，不排自动重试', async () => {
+    const abs = await touchModel('disk-full.safetensors')
+    const statfsSpy = vi
+      .spyOn(fs, 'statfs')
+      .mockResolvedValue(/** @type {any} */ ({ bavail: 0, bsize: 4096 }))
+    try {
+      setModelMeta(abs, { alias: '空间不足' })
+      if (metaState.saveTimer) {
+        clearTimeout(metaState.saveTimer)
+        metaState.saveTimer = null
+      }
+      await saveStoreNow()
+
+      const status = getStorePersistenceStatus()
+      expect(status.diskFull).toBe(true)
+      // 修改仍留在内存（不丢），且不再以 10s 周期重试必然失败的写入
+      expect(status.dirtyKeys).toBeGreaterThan(0)
+      expect(metaState.offlineRetryTimer).toBeNull()
+      expect(status.lastErrorMessage).toContain('磁盘空间不足')
+
+      // 空间恢复后的下一次落盘成功即解除降级
+      statfsSpy.mockRestore()
+      await saveStoreNow()
+      const recovered = getStorePersistenceStatus()
+      expect(recovered.diskFull).toBe(false)
+      expect(recovered.dirtyKeys).toBe(0)
+    } finally {
+      statfsSpy.mockRestore()
+      if (metaState.offlineRetryTimer) {
+        clearTimeout(metaState.offlineRetryTimer)
+        metaState.offlineRetryTimer = null
+      }
+      if (metaState.saveTimer) {
+        clearTimeout(metaState.saveTimer)
+        metaState.saveTimer = null
+      }
     }
   })
 })

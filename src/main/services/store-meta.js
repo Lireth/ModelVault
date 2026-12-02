@@ -26,6 +26,7 @@ import {
   clearOfflineRetry,
   ensureLibrarySubdir,
   flushStoreSave,
+  getStorePersistenceStatus,
   saveStoreNow,
   scheduleSave,
 } from './store-meta-persist'
@@ -80,6 +81,10 @@ export async function loadData() {
   metaState.hasSnapshot = false
   metaState.pendingSnapshot = false
   metaState.mutationVersion = 0
+  // O1：上一次加载的隔离记录不延续（本次回放会重新登记）
+  metaState.journalQuarantined = []
+  // O2：空间不足降级按根作用域重置
+  metaState.diskFull = false
   // 新根从零累计写盘重试计数（OPT-15）：上一根的失败退避不延续到新根
   metaState.saveRetryFailures = 0
   if (!getCurrentRoot()) {
@@ -145,7 +150,66 @@ export async function loadData() {
   }
   if (!metaState.dataReset && metaState.hasSnapshot)
     await loadJournal(snapshotSeq)
+  // O1 恢复流程：损坏批次已被隔离删除，其中的变更随之丢失——此前只有日志，
+  // 用户对「部分标注没加载出来」零感知。这里经持久化失败通道通知渲染层
+  // （状态浮条同时展示隔离批次数并提供「修复」入口）
+  if (metaState.journalQuarantined.length > 0) {
+    const names = metaState.journalQuarantined.slice(0, 2).join('、')
+    const more = metaState.journalQuarantined.length > 2 ? ' 等' : ''
+    notifyStoreSaveError(
+      new Error(
+        `增量日志有 ${metaState.journalQuarantined.length} 个批次损坏，已隔离（${names}${more}），其中的修改可能未加载；建议点击提示条的「修复」按当前数据重建快照`,
+      ),
+    )
+  }
   return metaState.data
+}
+
+/**
+ * 元数据存储修复（O1 损坏恢复流程）：把「增量日志批次损坏已隔离」的现场
+ * 按内存中的健康状态收敛回单一干净快照——写全量快照（成功即清空增量日志
+ * 目录）并清空隔离记录，避免半残日志与新写入批次长期并存。
+ *
+ * 安全前置：
+ * - 未选择模型库：无可修复对象；
+ * - 存储暂不可读（loadUnavailable）：此时内存基线是空数据，落盘会用空内容
+ *   覆盖磁盘上仍完好的 store.json，必须拒绝（与写盘链的 fail-closed 同口径）。
+ * @returns {Promise<{repaired: boolean, clearedBatches: number} | {error: string}>}
+ */
+export async function repairMetaStore() {
+  if (!getCurrentRoot()) return { error: '尚未选择模型库' }
+  if (metaState.loadUnavailable) {
+    return {
+      error:
+        '关联存储暂不可读，修复会用内存数据覆盖磁盘内容，已取消；请修复磁盘后重新打开模型库',
+    }
+  }
+  const clearedBatches = metaState.journalQuarantined.length
+  if (
+    clearedBatches === 0 &&
+    metaState.dirtyKeys.size === 0 &&
+    metaState.journalEntryCount === 0
+  ) {
+    // 无隔离批次也无可合并内容：不「为写而写」凭空创建/覆盖快照
+    return { repaired: true, clearedBatches: 0 }
+  }
+  // 强制快照：写盘成功即删除增量日志目录，隔离批次造成的半残日志随之收敛
+  await saveStoreNow()
+  // saveStoreNow 在写盘进行中只登记补写并立即返回，此处等待写盘链静止
+  await flushStoreSave()
+  const status = getStorePersistenceStatus()
+  if (status.dirtyKeys > 0) {
+    return {
+      error: `修复未能完成：${
+        status.lastErrorMessage || '数据尚未写入模型库，请稍后重试'
+      }`,
+    }
+  }
+  metaState.journalQuarantined = []
+  logger.warn(
+    `元数据存储已按内存状态重建快照（清理增量日志，隔离批次 ${clearedBatches} 个）`,
+  )
+  return { repaired: true, clearedBatches }
 }
 
 /** 元数据是否因损坏被重置（孤儿封面清理前应检查，避免误删） */

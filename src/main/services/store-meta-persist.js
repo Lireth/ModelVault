@@ -79,6 +79,42 @@ const SAVE_RETRY_MAX_MS = 5 * 60 * 1000
 /** 写盘异常连续失败自动重试上限：超过后暂停（修改保留在内存，编辑/退出仍会尝试） */
 const SAVE_RETRY_MAX_FAILURES = 6
 
+/**
+ * 快照写入前的磁盘空间保留余量（O2）：除快照本体与临时文件的峰值占用外，
+ * 再预留一段空间给增量日志/库设置/日志文件，避免「刚好写完快照就把盘写满」。
+ */
+const SNAPSHOT_SPACE_RESERVE_BYTES = 8 * 1024 * 1024
+
+/**
+ * 是否为磁盘空间类失败（O2）：ENOSPC/EDQUOT 与 EPERM/EBUSY 等瞬时占用不同，
+ * 退避重试通常无意义（空间不会自己变多），需要单独降级为「等待用户释放」。
+ * @param {unknown} err 捕获的异常
+ * @returns {boolean}
+ */
+function isDiskSpaceError(err) {
+  const code = errorCode(err)
+  return code === 'ENOSPC' || code === 'EDQUOT'
+}
+
+/**
+ * 快照写入前的磁盘空间预检（O2）：所需空间按「快照文本字节数 × 2」
+ * （临时文件与旧快照并存期间的峰值）加保留余量估算。
+ * statfs 在个别文件系统/平台上不可用时不做拦截（交由写入失败路径兜底），
+ * 因此本检查只会提前拦下必然失败的写入，不会误伤正常写盘。
+ * @param {string} dir 写入目标目录
+ * @param {number} bytes 待写入内容的字节数
+ * @returns {Promise<boolean>} 空间充足（或无法判定）时为 true
+ */
+async function hasSpaceForSnapshot(dir, bytes) {
+  try {
+    const stats = await fs.statfs(dir)
+    const free = Number(stats.bavail) * Number(stats.bsize)
+    return free >= bytes * 2 + SNAPSHOT_SPACE_RESERVE_BYTES
+  } catch {
+    return true
+  }
+}
+
 /** 重试基准间隔（测试可注入缩小；生产代码严禁调用注入器） */
 let saveRetryBaseMs = SAVE_RETRY_BASE_MS
 
@@ -280,6 +316,17 @@ async function writeSnapshot(rootAtStart) {
     Object.keys(metaState.data.models).length >= snapshotWorkerThreshold
       ? (await serializeJsonOffThread(payload)).text
       : JSON.stringify(payload)
+  // O2 空间预检：磁盘已无足够空间时直接降级为「保留在内存 + 明确提示」，
+  // 不再把一版必然失败的快照写进去（半写临时文件还会挤占所剩无几的空间）
+  if (!(await hasSpaceForSnapshot(getDataDir(), Buffer.byteLength(text)))) {
+    metaState.diskFull = true
+    notifyStoreSaveError(
+      new Error(
+        '磁盘空间不足，标注数据尚未写入模型库；请释放磁盘空间后继续编辑或重新打开模型库以自动补写',
+      ),
+    )
+    return false
+  }
   // createDirs=false（O5）：目录已由 ensureDataDir 确认，写入阶段绝不重建根目录树
   await atomicWriteFile(dataFile, text, { createDirs: false })
   // 写盘 await（fsync/rename 退避）期间根目录同样可能已切换：收尾的状态
@@ -292,6 +339,8 @@ async function writeSnapshot(rootAtStart) {
   metaState.hasSnapshot = true
   metaState.journalEntryCount = 0
   if (metaState.mutationVersion === versionAtWrite) metaState.dirtyKeys.clear()
+  // O2：落盘成功即解除空间不足降级（用户释放空间后的首次写盘恢复常态）
+  metaState.diskFull = false
   await removeJournalDir()
   return true
 }
@@ -358,6 +407,8 @@ async function writeDeltaJournal(keys, rootAtStart) {
   }
   metaState.journalSeq = seq
   metaState.journalEntryCount += entries.length
+  // O2：增量日志写入成功同样解除空间不足降级（批量删除等小写入可能仍成功）
+  metaState.diskFull = false
   for (const [key, metaAtWrite] of written) {
     // 引用一致 = 写盘期间未再修改该键；否则保留脏标记，下次增量补写最新值
     if (
@@ -431,12 +482,26 @@ async function runSaveOnce(forceSnapshot) {
       metaState.saveRetryFailures = 0
       clearOfflineRetry()
     } else if (
-      metaState.dirtyKeys.size > 0 ||
-      metaState.journalEntryCount > 0
+      // O2：空间不足时不做 10s 周期的自动重试（写进去必然失败，只会刷日志
+      // 与制造临时文件碎片），改由用户释放空间后的下一次编辑/重开模型库触发
+      !metaState.diskFull &&
+      (metaState.dirtyKeys.size > 0 || metaState.journalEntryCount > 0)
     ) {
       scheduleOfflineRetry()
     }
   } catch (err) {
+    // O2 空间不足专项降级：与 EPERM/EBUSY 等瞬时占用不同，退避重试不会让
+    // 磁盘变空——置位 diskFull 后不再排自动重试，只保留可执行提示；脏数据
+    // 仍留在内存，用户释放空间后的编辑/重开模型库会立即重试
+    if (isDiskSpaceError(err)) {
+      metaState.diskFull = true
+      notifyStoreSaveError(
+        new Error(
+          `磁盘空间不足（${errorMessage(err)}），标注数据尚未写入模型库；请释放磁盘空间后继续编辑或重新打开模型库以自动补写`,
+        ),
+      )
+      return
+    }
     notifyStoreSaveError(err)
     // OPT-15：异常路径（EPERM/EBUSY 等瞬时占用）与离线路径同为「暂时不可写」
     // ——不重试则脏数据滞留内存，用户不再编辑则退出前不落盘，期间崩溃即丢失
@@ -532,10 +597,13 @@ export async function flushStoreSave() {
  *   store.json 快照——不代表会丢，仅说明快照落后；
  * - loadUnavailable：写入保护中（O1 fail-closed），本根一切落盘暂停；
  * - retryPaused：写盘连续失败超过上限，自动重试已暂停（编辑/退出仍会尝试）；
+ * - diskFull：磁盘空间不足降级中（O2），自动重试已停止，需用户释放空间；
+ * - journalQuarantined：本次加载中因损坏被隔离的增量日志批次数（O1），
+ *   大于 0 表示有增量变更丢失，可经 repairMetaStore 一键重建快照收口；
  * - lastErrorAt/lastErrorMessage：最近一次持久化失败快照（store-events 记录）。
  * @returns {{dirtyKeys: number, journalEntries: number, loadUnavailable: boolean,
- *   saveRetryFailures: number, retryPaused: boolean, lastErrorAt: number,
- *   lastErrorMessage: string}}
+ *   saveRetryFailures: number, retryPaused: boolean, diskFull: boolean,
+ *   journalQuarantined: number, lastErrorAt: number, lastErrorMessage: string}}
  */
 export function getStorePersistenceStatus() {
   const lastError = getLastStoreSaveError()
@@ -545,6 +613,8 @@ export function getStorePersistenceStatus() {
     loadUnavailable: metaState.loadUnavailable,
     saveRetryFailures: metaState.saveRetryFailures,
     retryPaused: metaState.saveRetryFailures > SAVE_RETRY_MAX_FAILURES,
+    diskFull: metaState.diskFull,
+    journalQuarantined: metaState.journalQuarantined.length,
     lastErrorAt: lastError.at,
     lastErrorMessage: lastError.message,
   }
