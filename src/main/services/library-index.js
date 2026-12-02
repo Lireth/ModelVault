@@ -384,6 +384,21 @@ async function maxIndexJournalName(root) {
   }
 }
 
+/**
+ * 索引数据源签名（供跨库总览等只读消费方做缓存失效判据）：
+ * index.json 的 mtime+size 与增量日志最大批次名。日志追加（O9）不改变
+ * index.json 的 mtime，故必须一并纳入签名，否则缓存会把局部变更当陈旧数据。
+ * @param {string} root 模型库根目录
+ * @returns {Promise<{fileSig: {mtimeMs: number, size: number},
+ *   journal: string}|null>} 索引文件不存在/不是文件时为 null
+ */
+export async function getLibraryIndexSignature(root) {
+  if (!root || typeof root !== 'string') return null
+  const fileSig = await indexFileSig(root)
+  if (!fileSig) return null
+  return { fileSig, journal: await maxIndexJournalName(root) }
+}
+
 /** 清空增量日志目录（快照已包含全部变更后调用，失败只记日志）
  * @param {string} root 模型库根目录
  * @returns {Promise<void>}
