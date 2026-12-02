@@ -153,9 +153,9 @@ export function registerPartialScanHandler() {
           // 注册表保持为渲染层列表的镜像；尚无快照时跳过，全量扫描自然播种）
           updateListSnapshotPartial(root, decorated)
 
-          // O8/OPT-03：局部结果合并入索引更新队列，短窗口内多次局部扫描只做
-          // 一次索引读改写；索引缺失时跳过，不凭空创建不完整索引。
-          // 退出路径经 flushIndexWrites 将待合并更新一并落盘。
+          // O8/OPT-03/O9：局部结果合并入索引更新队列，短窗口内多次局部扫描只写
+          // 一份增量日志（不再整库读改写）；索引缺失时跳过，不凭空创建不完整索引。
+          // 退出路径经 flushIndexWrites 将增量日志合并进完整快照。
           queueLibraryIndexUpdate(root, {
             upsertModels: decorated,
             affectedDirs: subDirs,

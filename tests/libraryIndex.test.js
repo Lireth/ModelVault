@@ -307,3 +307,161 @@ describe('updateLibraryIndex（O8 增量维护）', () => {
     ])
   })
 })
+
+describe('O9 增量日志（局部更新不再整库读改写）', () => {
+  const indexPath = () => path.join(root, '.modelvault', 'index.json')
+  const journalDir = () => path.join(root, '.modelvault', 'index-journal')
+  const journalFiles = async () =>
+    (await fs.readdir(journalDir())).filter((name) => name.endsWith('.json'))
+
+  it('局部更新只追加增量日志，不重写整份索引', async () => {
+    await writeLibraryIndex(root, {
+      models: [model('a.safetensors')],
+      durationMs: 42,
+    })
+    const before = await fs.stat(indexPath())
+    const rawBefore = await fs.readFile(indexPath(), 'utf-8')
+
+    expect(
+      await updateLibraryIndex(root, {
+        upsertModels: [model('b.safetensors')],
+      }),
+    ).toBe(true)
+
+    // 索引文件未被触碰：mtime/大小/内容全部不变，写盘量只与变更条目相关
+    const after = await fs.stat(indexPath())
+    expect(after.mtimeMs).toBe(before.mtimeMs)
+    expect(after.size).toBe(before.size)
+    expect(await fs.readFile(indexPath(), 'utf-8')).toBe(rawBefore)
+
+    const files = await journalFiles()
+    expect(files).toHaveLength(1)
+    const delta = JSON.parse(
+      await fs.readFile(path.join(journalDir(), files[0]), 'utf-8'),
+    )
+    expect(delta.upserts).toHaveLength(1)
+    expect(delta.upserts[0].name).toBe('b.safetensors')
+
+    // 读取侧回放：逻辑视图与旧「整库读改写」一致，durationMs 不丢
+    const cached = await readLibraryIndex(root)
+    expect(cached.models.map((m) => m.name).sort()).toEqual([
+      'a.safetensors',
+      'b.safetensors',
+    ])
+    expect(cached.durationMs).toBe(42)
+  })
+
+  it('单次局部更新的写盘量正比于变更条目，而非整库规模', async () => {
+    // 300 条带备注的记录：整份索引约 150KB 量级
+    const models = []
+    for (let i = 0; i < 300; i++) {
+      models.push(model(`bulk-${i}.safetensors`, { note: 'x'.repeat(200) }))
+    }
+    await writeLibraryIndex(root, { models })
+    const indexSize = (await fs.stat(indexPath())).size
+    expect(indexSize).toBeGreaterThan(50 * 1024)
+
+    expect(
+      await updateLibraryIndex(root, {
+        upsertModels: [model('one.safetensors', { note: 'x'.repeat(200) })],
+      }),
+    ).toBe(true)
+
+    const files = await journalFiles()
+    const deltaSize = (await fs.stat(path.join(journalDir(), files[0]))).size
+    // 单条变更的日志只有整份索引的一个零头（旧实现每次重写整份索引）
+    expect(deltaSize).toBeLessThan(indexSize / 20)
+    // 逻辑视图仍完整：300 条旧记录 + 1 条新增
+    const cached = await readLibraryIndex(root)
+    expect(cached.models).toHaveLength(301)
+  })
+
+  it('增量日志达到文件数阈值后合并为完整快照并清空日志', async () => {
+    await writeLibraryIndex(root, { models: [model('base.safetensors')] })
+    for (let i = 0; i < 8; i++) {
+      expect(
+        await updateLibraryIndex(root, {
+          upsertModels: [model(`n-${i}.safetensors`)],
+        }),
+      ).toBe(true)
+    }
+
+    // 第 8 批触发合并：日志目录清空，快照包含全部逻辑条目
+    await expect(fs.access(journalDir())).rejects.toThrow()
+    const raw = JSON.parse(await fs.readFile(indexPath(), 'utf-8'))
+    expect(raw.models.map((m) => m.name).sort()).toEqual([
+      'base.safetensors',
+      'n-0.safetensors',
+      'n-1.safetensors',
+      'n-2.safetensors',
+      'n-3.safetensors',
+      'n-4.safetensors',
+      'n-5.safetensors',
+      'n-6.safetensors',
+      'n-7.safetensors',
+    ])
+    // 快照记录已并入的批次名：即使日志清理失败，旧批次也不会重复回放
+    expect(raw.journalThrough.startsWith('delta-')).toBe(true)
+    // 合并后读取仍然一致
+    const cached = await readLibraryIndex(root)
+    expect(cached.models).toHaveLength(9)
+  })
+
+  it('flush 收尾把增量日志合并进快照（下次启动无需回放）', async () => {
+    await writeLibraryIndex(root, { models: [model('a.safetensors')] })
+    queueLibraryIndexUpdate(root, {
+      upsertModels: [model('b.safetensors')],
+    })
+    await flushIndexWrites()
+
+    await expect(fs.access(journalDir())).rejects.toThrow()
+    const raw = JSON.parse(await fs.readFile(indexPath(), 'utf-8'))
+    expect(raw.models.map((m) => m.name).sort()).toEqual([
+      'a.safetensors',
+      'b.safetensors',
+    ])
+  })
+
+  it('索引文件被外部改写后重建状态，增量不重复也不丢失', async () => {
+    await writeLibraryIndex(root, {
+      models: [model('a.safetensors')],
+    })
+    // 先在增量日志里留下 b
+    await updateLibraryIndex(root, { upsertModels: [model('b.safetensors')] })
+
+    // 模拟外部进程用新快照覆盖 index.json（新增 c，保留 a；日志未清）
+    const external = {
+      version: INDEX_VERSION,
+      root,
+      savedAt: Date.now(),
+      durationMs: 7,
+      models: [model('a.safetensors'), model('c.safetensors')],
+    }
+    await fs.writeFile(indexPath(), JSON.stringify(external))
+
+    // 状态按新文件签名重建，再移除 b：b 来自日志回放，c 来自外部快照
+    expect(
+      await updateLibraryIndex(root, {
+        removeIds: [path.join(root, 'b.safetensors')],
+      }),
+    ).toBe(true)
+
+    const cached = await readLibraryIndex(root)
+    expect(cached.models.map((m) => m.name).sort()).toEqual([
+      'a.safetensors',
+      'c.safetensors',
+    ])
+  })
+
+  it('单个增量批次损坏时跳过该批，快照内容仍可读', async () => {
+    await writeLibraryIndex(root, { models: [model('a.safetensors')] })
+    await updateLibraryIndex(root, { upsertModels: [model('b.safetensors')] })
+
+    const files = await journalFiles()
+    expect(files).toHaveLength(1)
+    await fs.writeFile(path.join(journalDir(), files[0]), '{broken')
+
+    const cached = await readLibraryIndex(root)
+    expect(cached.models.map((m) => m.name)).toEqual(['a.safetensors'])
+  })
+})
