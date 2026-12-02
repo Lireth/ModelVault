@@ -216,6 +216,8 @@ describe('shared/defaults', () => {
       'hashWarmupConcurrency',
       'autoBackup',
       'savedViews',
+      // F4：自定义全局快捷键（库层，随库设置保存）
+      'shortcutOverrides',
       // O6：网络代理（机器级，引导层）
       'proxyMode',
       'proxyUrl',
@@ -274,6 +276,9 @@ describe('shared/defaults', () => {
       'sortAsc',
       'autoCheckUpdate',
       'savedViews',
+      // F4：快捷键为对象型设置，由设置页「快捷键」面板的捕获控件维护
+      //（点按即保存，不经过表单的批量保存与脏数据保护）
+      'shortcutOverrides',
     ])
     const formSources = new Set(
       SETTINGS_FORM_FIELDS.map((field) => field.source || field.key),

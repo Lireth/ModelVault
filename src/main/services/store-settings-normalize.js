@@ -16,6 +16,7 @@ import {
   VIEW_MODE_KEYS,
 } from '../../shared/app-enums'
 import { DEFAULT_SETTINGS, LIBRARY_SETTING_KEYS } from '../../shared/defaults'
+import { normalizeShortcutOverrides } from '../../shared/shortcuts'
 
 /**
  * 应用设置的纯规范化层（自 store-settings.js 拆出，无模块状态）：
@@ -335,6 +336,8 @@ export function normalizeLibrarySettings(raw) {
     // 自动定期元数据备份（OPT-07）：缺省视为开启（默认真语义）
     autoBackup: raw.autoBackup !== false,
     savedViews: normalizeSavedViews(raw.savedViews),
+    // 自定义快捷键（F4）：格式/冲突在 shared/shortcuts 收口，非法条目回退默认
+    shortcutOverrides: normalizeShortcutOverrides(raw.shortcutOverrides),
   }
 }
 

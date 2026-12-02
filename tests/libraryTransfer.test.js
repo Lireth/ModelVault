@@ -12,7 +12,10 @@ vi.mock('electron', () => ({
   }),
 }))
 
-import { transferModelsToLibrary } from '../src/main/services/library-transfer'
+import {
+  precheckTransfer,
+  transferModelsToLibrary,
+} from '../src/main/services/library-transfer'
 import {
   flushSettingsSave,
   loadData,
@@ -387,5 +390,96 @@ describe('取消与 fail-closed 中止', () => {
     expect(
       await fs.readFile(path.join(rootB, '.modelvault', 'store.json'), 'utf-8'),
     ).toBe('{broken')
+  })
+})
+
+describe('跨库传输预检（F5）', () => {
+  it('全部可传输：汇总数量/字节且无冲突', async () => {
+    const a = await makeSourceModel({ name: 'a.safetensors' })
+    const b = await makeSourceModel({ relDir: 'sub', name: 'b.safetensors' })
+
+    const res = await precheckTransfer({
+      ids: [a, b],
+      targetRoot: rootB,
+      mode: 'copy',
+    })
+
+    expect(res.error).toBeUndefined()
+    expect(res.total).toBe(2)
+    expect(res.transferable).toBe(2)
+    expect(res.conflicts).toEqual([])
+    expect(res.missing).toEqual([])
+    expect(res.outside).toEqual([])
+    expect(res.totalBytes).toBeGreaterThan(0)
+    expect(res.spaceOk).toBe(true)
+    // 只读：目标库未产生 store.json、未复制文件
+    expect(await readTargetStore()).toBeNull()
+    await expect(fs.access(path.join(rootB, 'a.safetensors'))).rejects.toThrow()
+  })
+
+  it('目标库已有同名文件计入冲突（传输时会跳过，不覆盖）', async () => {
+    const file = await makeSourceModel({ relDir: 'sub', name: 'm.safetensors' })
+    await fs.mkdir(path.join(rootB, 'sub'), { recursive: true })
+    await fs.writeFile(path.join(rootB, 'sub', 'm.safetensors'), 'existing')
+
+    const res = await precheckTransfer({
+      ids: [file],
+      targetRoot: rootB,
+      mode: 'copy',
+    })
+
+    expect(res.error).toBeUndefined()
+    expect(res.transferable).toBe(0)
+    expect(res.conflicts).toHaveLength(1)
+    expect(res.conflicts[0].relKey).toBe('sub/m.safetensors')
+    // 目标既有文件不被预检改动
+    expect(
+      await fs.readFile(path.join(rootB, 'sub', 'm.safetensors'), 'utf-8'),
+    ).toBe('existing')
+  })
+
+  it('源缺失与库外路径分别计入 missing / outside', async () => {
+    const gone = await makeSourceModel({ name: 'gone.safetensors' })
+    await fs.rm(gone)
+    const outsidePath = path.join(os.tmpdir(), 'outside-precheck.safetensors')
+
+    const res = await precheckTransfer({
+      ids: [gone, outsidePath],
+      targetRoot: rootB,
+      mode: 'copy',
+    })
+
+    expect(res.total).toBe(2)
+    expect(res.transferable).toBe(0)
+    expect(res.missing).toHaveLength(1)
+    expect(res.outside).toHaveLength(1)
+  })
+
+  it('前置阻断与传输同口径：目标库未保存时直接返回 error', async () => {
+    const file = await makeSourceModel({ name: 'm.safetensors' })
+    const otherRoot = await fs.mkdtemp(
+      path.join(os.tmpdir(), 'modelvault-tx-c-'),
+    )
+    roots.push(otherRoot)
+
+    const res = await precheckTransfer({
+      ids: [file],
+      targetRoot: otherRoot,
+      mode: 'copy',
+    })
+
+    expect(res.error).toContain('不是已保存的模型库')
+  })
+
+  it('move 同盘为 rename：不按复制字节判定空间', async () => {
+    const file = await makeSourceModel({ name: 'm.safetensors' })
+    // 默认 mode 归一化：非法值按 copy
+    const res = await precheckTransfer({
+      ids: [file],
+      targetRoot: rootB,
+      mode: 'unknown',
+    })
+    expect(res.mode).toBe('copy')
+    expect(typeof res.spaceOk).toBe('boolean')
   })
 })

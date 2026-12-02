@@ -45,7 +45,150 @@ import { errorCode, errorMessage } from '../../shared/error-text'
  *   delta 重放会覆盖离线写入，须先打开一次目标库让加载链路合并日志；
  * - **维护锁互斥**：整个传输在 'import' 维护锁内执行，防止传输期间切库到
  *   目标库造成 store.json 并发读写。
+ * - **预检（F5）**：precheckTransfer 复用同一套前置校验与规划口径，在用户
+ *   确认前给出冲突/缺失/空间报告，硬性阻断与传输完全一致。
  */
+
+/**
+ * 跨库传输的来源与目标前置校验（传输与预检共用，单一实现）：
+ * 根目录/入参/白名单/同路径/目标可达/未合并日志逐项 fail-fast。
+ * @param {any[]|undefined} ids 源模型绝对路径
+ * @param {any} targetRoot 目标库根目录
+ * @param {any} mode 'copy' | 'move'
+ * @returns {Promise<{error: string} | {currentRoot: string, sourceReal: string,
+ *   transferMode: 'copy'|'move'}>}
+ */
+async function validateTransferRequest(ids, targetRoot, mode) {
+  const currentRoot = getCurrentRoot()
+  if (!currentRoot) return { error: '尚未设置模型文件夹' }
+  if (!Array.isArray(ids) || ids.length === 0)
+    return { error: '没有可传输的模型' }
+  if (typeof targetRoot !== 'string' || !targetRoot)
+    return { error: '无效的目标库' }
+  if (sameResolvedPathIgnoreCase(targetRoot, currentRoot)) {
+    return { error: '目标库不能是当前模型库' }
+  }
+  // 目标必须是已保存的模型库（settings.modelsFolders），防止任意目录写入
+  const saved = (getSettings().modelsFolders || []).some(
+    (/** @type {any} */ f) =>
+      typeof f === 'string' && sameResolvedPathIgnoreCase(f, targetRoot),
+  )
+  if (!saved) {
+    return { error: '目标文件夹不是已保存的模型库，请先在侧栏添加该库' }
+  }
+  const transferMode = mode === 'move' ? 'move' : 'copy'
+  // O6：源文件按真实路径校验（库内 junction 指向库外时拒绝传输/删除）
+  const sourceReal = await resolveRealPath(currentRoot)
+  if (!sourceReal) return { error: '当前模型库目录不可访问' }
+  try {
+    await fs.access(targetRoot)
+  } catch {
+    return { error: '目标库文件夹不存在或不可访问' }
+  }
+  if (await hasPendingJournal(targetRoot)) {
+    return {
+      error:
+        '目标库有未完成的同步（上次会话异常退出），请先打开一次该模型库再试',
+    }
+  }
+  return { currentRoot, sourceReal, transferMode }
+}
+
+/**
+ * 目标目录可用空间（字节）：statfs 不可用（平台/文件系统不支持）时返回
+ * null，调用方按「无法判定、不阻断」处理——空间不足最终由写入失败兜底。
+ * @param {string} dir 目录
+ * @returns {Promise<number|null>}
+ */
+async function freeSpaceBytes(dir) {
+  try {
+    const stats = await fs.statfs(dir)
+    return Number(stats.bavail) * Number(stats.bsize)
+  } catch {
+    return null
+  }
+}
+
+/** 预检的磁盘保留余量：除模型本体外给元数据/封面/临时文件留出空间 */
+const PRECHECK_SPACE_RESERVE_BYTES = 64 * 1024 * 1024
+
+/**
+ * 跨库传输预检（F5）：只读规划，不改动任何文件——在用户确认前把「会不会
+ * 被跳过/会不会失败/空间够不够」讲清楚。与传输主链路的规划阶段同口径：
+ * - conflicts：目标库已存在同相对路径文件（传输时会被跳过，不覆盖）；
+ * - missing：源文件已不存在（传输时会失败）；
+ * - outside：源路径不在当前库内（含 junction 越界，传输时会失败）；
+ * - spaceOk：目标盘可用空间是否覆盖待复制字节（move 同盘为 rename，
+ *   不占用额外空间；statfs 不可用时不阻断）。
+ * 硬性阻断（目标库未保存/有未合并日志等）直接返回 { error }，与传输一致。
+ * @param {{ids?: any[], targetRoot?: any, mode?: any}} [options]
+ * @returns {Promise<{error: string} | {targetRoot: string, mode: 'copy'|'move',
+ *   total: number, transferable: number, totalBytes: number,
+ *   conflicts: Array<{id: string, relKey: string}>,
+ *   missing: Array<{id: string}>, outside: Array<{id: string}>,
+ *   freeBytes: number|null, spaceOk: boolean}>}
+ */
+export async function precheckTransfer({ ids, targetRoot, mode } = {}) {
+  const guard = await validateTransferRequest(ids, targetRoot, mode)
+  if ('error' in guard) return guard
+  const { sourceReal, transferMode } = guard
+  const list = /** @type {any[]} */ (ids)
+  /** @type {Array<{id: string, relKey: string}>} */
+  const conflicts = []
+  /** @type {Array<{id: string}>} */
+  const missing = []
+  /** @type {Array<{id: string}>} */
+  const outside = []
+  let totalBytes = 0
+  for (const id of list) {
+    const relKey = toRelKey(id)
+    if (
+      typeof id !== 'string' ||
+      !relKey ||
+      !(await isPathRealWithin(id, sourceReal))
+    ) {
+      outside.push({ id: String(id) })
+      continue
+    }
+    let stat
+    try {
+      stat = await fs.stat(id)
+    } catch {
+      missing.push({ id })
+      continue
+    }
+    totalBytes += stat.size
+    try {
+      await fs.access(path.join(/** @type {string} */ (targetRoot), relKey))
+      conflicts.push({ id, relKey })
+    } catch {
+      /* 目标不存在：可传输 */
+    }
+  }
+  // move 同盘为 rename（瞬时且不额外占空间），只有跨盘 move 才等同复制
+  const sameVolume =
+    transferMode === 'move' &&
+    path.parse(/** @type {string} */ (targetRoot)).root.toLowerCase() ===
+      path.parse(getCurrentRoot() || '').root.toLowerCase()
+  const freeBytes = sameVolume ? null : await freeSpaceBytes(targetRoot)
+  const spaceOk =
+    sameVolume ||
+    freeBytes === null ||
+    freeBytes >= totalBytes + PRECHECK_SPACE_RESERVE_BYTES
+  return {
+    targetRoot: /** @type {string} */ (targetRoot),
+    mode: transferMode,
+    total: list.length,
+    transferable:
+      list.length - conflicts.length - missing.length - outside.length,
+    totalBytes,
+    conflicts,
+    missing,
+    outside,
+    freeBytes,
+    spaceOk,
+  }
+}
 
 /**
  * 传输计划条目（规划阶段产出、逐模型执行的单位）。
@@ -201,38 +344,10 @@ export async function transferModelsToLibrary({
   mode,
   signal,
 }) {
-  const currentRoot = getCurrentRoot()
-  if (!currentRoot) return { error: '尚未设置模型文件夹' }
-  if (!Array.isArray(ids) || ids.length === 0)
-    return { error: '没有可传输的模型' }
-  if (typeof targetRoot !== 'string' || !targetRoot)
-    return { error: '无效的目标库' }
-  if (sameResolvedPathIgnoreCase(targetRoot, currentRoot)) {
-    return { error: '目标库不能是当前模型库' }
-  }
-  // 目标必须是已保存的模型库（settings.modelsFolders），防止任意目录写入
-  const saved = (getSettings().modelsFolders || []).some(
-    (/** @type {any} */ f) =>
-      typeof f === 'string' && sameResolvedPathIgnoreCase(f, targetRoot),
-  )
-  if (!saved) {
-    return { error: '目标文件夹不是已保存的模型库，请先在侧栏添加该库' }
-  }
-  const transferMode = mode === 'move' ? 'move' : 'copy'
-  // O6：源文件按真实路径校验（库内 junction 指向库外时拒绝传输/删除）
-  const sourceReal = await resolveRealPath(currentRoot)
-  if (!sourceReal) return { error: '当前模型库目录不可访问' }
-  try {
-    await fs.access(targetRoot)
-  } catch {
-    return { error: '目标库文件夹不存在或不可访问' }
-  }
-  if (await hasPendingJournal(targetRoot)) {
-    return {
-      error:
-        '目标库有未完成的同步（上次会话异常退出），请先打开一次该模型库再试',
-    }
-  }
+  // 前置校验与预检共用同一实现（F5），保证「预检通过即传输不会因前置条件失败」
+  const guard = await validateTransferRequest(ids, targetRoot, mode)
+  if ('error' in guard) return guard
+  const { currentRoot, sourceReal, transferMode } = guard
 
   return runMaintenance('import', targetRoot, async () => {
     const failed = []

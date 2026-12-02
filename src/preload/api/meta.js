@@ -99,6 +99,16 @@ export const metaModelApi = {
   transferToLibrary: (payload) =>
     invokeValidated('models:transferToLibrary', payload),
   /**
+   * 跨库传输预检（F5）：只读规划，返回
+   * { targetRoot, mode, total, transferable, totalBytes,
+   *   conflicts, missing, outside, freeBytes, spaceOk } 或 { error }——
+   * conflicts 为目标库已有同名文件（传输时跳过），missing/outside 为必然
+   * 失败项，spaceOk=false 表示目标盘空间不足
+   * @param {{ ids: string[], targetRoot: string, mode: string }} payload
+   */
+  transferPrecheck: (payload) =>
+    invokeValidated('models:transferPrecheck', payload),
+  /**
    * 订阅右键菜单动作事件，返回取消监听函数
    * @param {(payload: any) => void} listener 事件回调
    */
