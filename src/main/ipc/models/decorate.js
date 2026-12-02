@@ -18,10 +18,13 @@ import { toImageUrl } from '../../protocol'
 import {
   DECORATE_CACHE_DEFAULT_LIMIT,
   decorateCache,
-  getDecorateCacheLimit,
+  deleteDecorateCacheEntry,
+  putDecorateCacheEntry,
   setDecorateCacheLimit,
+  touchDecorateCacheEntry,
+  trimDecorateCache,
 } from '../../services/decorate/state'
-import { abortError, boundedMapSet, runWithConcurrency } from '../../utils'
+import { abortError, runWithConcurrency } from '../../utils'
 import {
   createSidecarDirListings,
   importSidecarMeta,
@@ -91,6 +94,104 @@ export function setDecorateCachePolicyForTests(policy = {}) {
     policy.max >= cachePolicyMin
       ? Math.floor(policy.max)
       : DECORATE_CACHE_HARD_MAX
+}
+
+/** 字符串的估算字节数：按 UTF-16 每字符 2 字节（与 V8 大字符串占用同量级）
+ * @param {unknown} value 待计量的值（非字符串按 0 计）
+ * @returns {number} 估算字节数
+ */
+function textBytes(value) {
+  return typeof value === 'string' ? value.length * 2 : 0
+}
+
+/** 装饰对象中需要计入体积的顶层字符串字段（与 metaDisplayFields 输出对齐） */
+const DECORATED_TEXT_FIELDS = [
+  'id',
+  'name',
+  'ext',
+  'relDir',
+  'folderSubCategory',
+  'type',
+  'cover',
+  'coverUrl',
+  'alias',
+  'note',
+  'noteSource',
+  'triggerWords',
+  'triggerWordsSource',
+  'subCategory',
+  'hash',
+  'civitaiUrl',
+  'baseModel',
+]
+
+/**
+ * 装饰缓存条目的体积估算（双上限淘汰用，O(字段数)、不做序列化）：
+ * 逐字段累加字符串长度即可支撑「大字段模型占用更高」的判定；若改用
+ * JSON.stringify 计量，等于把缓存要避免的主线程序列化开销重新引入。
+ * 口径偏保守：编码为单字节的 ASCII 会被按双字节高估，漏计新字段则偏小，
+ * 二者都只影响淘汰时机、不影响缓存正确性。
+ * @param {Record<string, any>} decorated 装饰后的模型对象
+ * @param {{thumbPath?: string, deferredCover?: string, signature?: string,
+ *   sidecarFacts?: string}} [extra] 缓存条目自身的附加字段
+ * @returns {number} 估算字节数
+ */
+export function estimateDecorateEntryBytes(decorated, extra = {}) {
+  // 条目固定开销（对象头、mtime/deferred/suspect 等标量字段）
+  let bytes = 256
+  for (const field of DECORATED_TEXT_FIELDS) {
+    bytes += textBytes(decorated[field])
+  }
+  for (const tag of decorated.tags || []) bytes += textBytes(tag) + 8
+  // 推荐参数：固定小字段（步数/CFG/采样器等），字符串按长度计入
+  const params = decorated.params
+  if (params && typeof params === 'object') {
+    for (const key of Object.keys(params)) {
+      bytes += textBytes(key) + 8
+      const value = params[key]
+      if (typeof value === 'string') bytes += textBytes(value)
+    }
+  }
+  // 封面：每条含相对路径、绝对路径、原图 URL、缩略图路径与缩略图 URL
+  for (const cover of decorated.covers || []) {
+    bytes += 64
+    if (!cover || typeof cover !== 'object') continue
+    bytes +=
+      textBytes(cover.rel) +
+      textBytes(cover.path) +
+      textBytes(cover.url) +
+      textBytes(cover.thumbPath) +
+      textBytes(cover.thumbUrl)
+  }
+  // safetensors 头部自动解析信息：元信息 + 触发词候选 + 张量统计
+  const autoInfo = decorated.autoInfo
+  if (autoInfo && typeof autoInfo === 'object') {
+    bytes += 128
+    bytes +=
+      textBytes(autoInfo.title) +
+      textBytes(autoInfo.author) +
+      textBytes(autoInfo.baseModel) +
+      textBytes(autoInfo.networkModule) +
+      textBytes(autoInfo.precision) +
+      textBytes(autoInfo.architecture)
+    for (const candidate of autoInfo.triggerCandidates || []) {
+      bytes += textBytes(candidate) + 8
+    }
+    const stats = autoInfo.tensorStats
+    if (stats && typeof stats === 'object') {
+      bytes += 64 + Object.keys(stats).length * 16
+      for (const dtype of stats.dtypes || []) {
+        bytes += 32 + textBytes(dtype && dtype.dtype)
+      }
+    }
+  }
+  // 条目附加字段（缩略图路径 / 待生成封面 / 元数据签名 / sidecar 事实签名）
+  bytes +=
+    textBytes(extra.thumbPath) +
+    textBytes(extra.deferredCover) +
+    textBytes(extra.signature) +
+    textBytes(extra.sidecarFacts)
+  return bytes
 }
 
 const signatureCache = new WeakMap()
@@ -232,11 +333,10 @@ async function decorateOne(
       if (await cachedThumbMissing(cached, thumbNames)) {
         // A6：引用的缩略图已不存在——丢弃缓存走完整重建（getThumbPathDeferred
         // 会登记缺失缩略图的后台补生成），坏图自愈而不是持续到元数据变化
-        decorateCache.delete(model.id)
+        deleteDecorateCacheEntry(model.id)
       } else {
-        // 刷新插入顺序实现简易 LRU
-        decorateCache.delete(model.id)
-        decorateCache.set(model.id, cached)
+        // 刷新插入顺序实现简易 LRU（内容与估算体积不变，仅调整淘汰顺序）
+        touchDecorateCacheEntry(model.id)
         if (cached.thumbPath) usedThumbs.add(path.basename(cached.thumbPath))
         // OPT-1：轮播封面缩略图同样计入保留名单——漏计会被 pruneThumbs 误删，
         // 且缓存命中路径不会重新生成，坏图将持续到元数据变化
@@ -381,39 +481,37 @@ async function decorateOne(
   // 装饰前后等价；缓存放进事实签名供下一次局部扫描的文件级缓存判定。
   // P1-2：直接由开头的一次并行 stat 快照合成，零额外系统调用
   const sidecarFacts = sidecarFactsOf(sidecar.stats)
-  // 写入装饰缓存（容量超限时按 LRU 顺序淘汰最旧条目，C4 共享工具）
-  boundedMapSet(
-    decorateCache,
-    model.id,
-    {
-      mtimeMs: model.mtimeMs,
-      signature,
-      thumbPath,
-      deferredCover,
-      sidecarFacts,
-      decorated,
-    },
-    getDecorateCacheLimit(),
-  )
+  // 写入装饰缓存：条数上限 + 估算字节预算双约束，超限按 LRU 顺序淘汰最旧条目。
+  // 条目携带估算体积（estimateDecorateEntryBytes），由缓存状态模块增量维护
+  // 总字节——避免仅按条数限额时大字段模型（多封面/长备注/完整张量统计）
+  // 使缓存内存不可预期
+  const cacheEntry = {
+    mtimeMs: model.mtimeMs,
+    signature,
+    thumbPath,
+    deferredCover,
+    sidecarFacts,
+    decorated,
+    bytes: 0,
+  }
+  cacheEntry.bytes = estimateDecorateEntryBytes(decorated, cacheEntry)
+  putDecorateCacheEntry(model.id, cacheEntry)
   return decorated
 }
 
 /**
  * 全量扫描后的缓存生命周期清理（OPT-04）：
- * 移除已不在当前库中的模型条目，再按当前容量裁剪 LRU 尾部。
+ * 移除已不在当前库中的模型条目，再按当前容量与字节预算裁剪 LRU 尾部。
  * @param {Set<string>} validIds 当前库全部模型 id
  */
 function pruneDecorateCache(validIds) {
   for (const id of [...decorateCache.keys()]) {
-    if (!validIds.has(id)) decorateCache.delete(id)
+    if (!validIds.has(id)) deleteDecorateCacheEntry(id)
   }
   // 头部快照同属可再生产物：库内已删除/移出的模型不应继续占用内存
   // （O-2 拆分后头部快照缓存封装在 services/decorate/facts 内）
   pruneHeaderInfoCache(validIds)
-  const limit = getDecorateCacheLimit()
-  while (decorateCache.size > limit) {
-    decorateCache.delete(decorateCache.keys().next().value)
-  }
+  trimDecorateCache()
 }
 
 /**

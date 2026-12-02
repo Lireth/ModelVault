@@ -9,7 +9,9 @@ import { samePathIgnoreCase } from '../../utils'
  * 载荷的大头）。本模块维护「渲染层已持有的列表内容」注册表，使全量扫描
  * 可以只回差量：
  *
- * - 注册表按库根键控，条目 id → { ref }：
+ * - 注册表按库根键控、且只保留当前活动库根：播种新库快照时淘汰其它库根
+ *   条目——渲染层同时只持有一个库的列表，旧库快照既无用又会长期引用整份
+ *   装饰对象导致内存无法回收。条目 id → { ref }：
  *   ref：下发时使用的完整模型对象。全量扫描路径播种装饰结果对象（与
  *   decorateCache 缓存条目同引用）；索引秒开路径播种 overlay 后的索引条目
  *   （与后续扫描的装饰结果不共享引用——每次 readLibraryIndex 反序列化都
@@ -96,6 +98,10 @@ export function beginListSnapshot(root, sourceModels) {
   for (const m of Array.isArray(sourceModels) ? sourceModels : []) {
     if (m && typeof m.id === 'string') entries.set(m.id, { ref: m })
   }
+  // 单窗口只展示一个库：播种新快照时淘汰其它库根的旧条目，避免切库后
+  // 旧库的完整装饰对象被注册表长期引用而无法回收（常驻内存不随「打开过的
+  // 库数量」累积）。被淘汰的库下次打开时按无快照走全量下发，语义安全。
+  snapshots.clear()
   snapshots.set(rootKey(root), { gen: genCounter, entries })
   return { root, gen: genCounter }
 }
