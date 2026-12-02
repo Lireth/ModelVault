@@ -14,7 +14,9 @@ import electronPath from 'electron'
  * - 以独立 userData 启动应用，等待 main 进程写入检查结果 JSON 后判定成败。
  *
  * 检查项见 src/main/smoke.js：主窗口、生产页面加载、窗口可见、自定义图片协议、
- * preload → IPC 往返。任一失败或超时均以非零码退出，可直接作为 CI 门禁。
+ * preload → IPC 往返，以及服务级 E2E（O3：元数据落盘往返、增量日志损坏恢复、
+ * 库体检、备份导出——均在系统临时目录的真实磁盘链路上执行）。任一失败或
+ * 超时均以非零码退出，可直接作为 CI 门禁。
  */
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')

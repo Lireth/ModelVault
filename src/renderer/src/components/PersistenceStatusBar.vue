@@ -6,8 +6,11 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
  * 标注的防抖落盘在保存响应之后异步发生，失败只经 toast 一闪而过——用户对
  * 「标注尚未安全落盘 / 存储不可读写入保护中」长期零感知。本浮条经
  * models:persistenceStatus 在挂载时与落盘失败事件（onStoreError）时刷新，
- * 并仅在异常态运行低频轮询（恢复检测），按需显示三类状态：
+ * 并仅在异常态运行低频轮询（恢复检测），按需显示五类状态：
  * - 写入保护（loadUnavailable，danger）：存储暂不可读，修改仅在内存；
+ * - 磁盘空间不足（diskFull，danger，O2）：落盘降级，需用户释放空间；
+ * - 增量日志损坏隔离（journalQuarantined，danger，O1）：部分修改可能未加载，
+ *   提供「修复」按钮按内存健康状态重建快照（models:repairMetaStore）；
  * - 自动重试暂停（retryPaused，danger）：写盘连续失败超限；
  * - 有待落盘修改（dirtyKeys > 0，warn）：防抖窗口内或写失败滞留。
  * journalEntries 已持久化（增量日志可回放），仅作次要信息展示，不单独
@@ -25,6 +28,8 @@ function emptyStatus() {
     loadUnavailable: false,
     saveRetryFailures: 0,
     retryPaused: false,
+    diskFull: false,
+    journalQuarantined: 0,
     lastErrorAt: 0,
     lastErrorMessage: '',
   }
@@ -40,6 +45,8 @@ let unsubscribeStoreError = null
 const signature = computed(() =>
   [
     status.value.loadUnavailable,
+    status.value.diskFull,
+    status.value.journalQuarantined,
     status.value.retryPaused,
     status.value.dirtyKeys,
     status.value.journalEntries,
@@ -64,10 +71,12 @@ async function refresh() {
   }
 }
 
-/** 是否处于需要展示的异常态（写入保护/重试暂停/待落盘） */
+/** 是否处于需要展示的异常态（写入保护/空间不足/日志损坏/重试暂停/待落盘） */
 const hasProblem = computed(
   () =>
     status.value.loadUnavailable === true ||
+    status.value.diskFull === true ||
+    status.value.journalQuarantined > 0 ||
     status.value.retryPaused === true ||
     status.value.dirtyKeys > 0,
 )
@@ -99,14 +108,28 @@ onBeforeUnmount(() => {
 })
 
 const protection = computed(() => status.value.loadUnavailable === true)
+const diskFull = computed(() => status.value.diskFull === true)
+const quarantined = computed(() => status.value.journalQuarantined > 0)
 const paused = computed(() => status.value.retryPaused === true)
 const pending = computed(() => status.value.dirtyKeys > 0)
 const visible = computed(
-  () => !dismissed.value && (protection.value || paused.value || pending.value),
+  () =>
+    !dismissed.value &&
+    (protection.value ||
+      diskFull.value ||
+      quarantined.value ||
+      paused.value ||
+      pending.value),
 )
 const summary = computed(() => {
   if (protection.value) {
     return '存储暂不可读，写入保护中——修改仅保留在内存，恢复后自动补写'
+  }
+  if (diskFull.value) {
+    return '磁盘空间不足，标注尚未写入模型库——请释放磁盘空间后继续编辑或重新打开模型库'
+  }
+  if (quarantined.value) {
+    return `${status.value.journalQuarantined} 个增量日志批次损坏已隔离，其中的修改可能未加载——建议点击「修复」按当前数据重建快照`
   }
   if (paused.value) {
     return `落盘连续失败 ${status.value.saveRetryFailures} 次，自动重试已暂停（继续编辑或退出时仍会尝试落盘）`
@@ -115,18 +138,52 @@ const summary = computed(() => {
   const journalHint = journal > 0 ? `（另有 ${journal} 条已入增量日志）` : ''
   return `${status.value.dirtyKeys} 处修改尚未写入模型库快照${journalHint}`
 })
+
+/** 修复进行中（禁用按钮，防重复触发） */
+const repairing = ref(false)
+/** 修复失败文案（成功时随状态刷新自动收敛） */
+const repairError = ref('')
+
+/** 一键修复（O1）：按内存中的健康状态重建全量快照并清理增量日志 */
+async function repair() {
+  if (repairing.value) return
+  repairing.value = true
+  repairError.value = ''
+  try {
+    const res = await window.api.models.repairMetaStore()
+    if (res && res.error) repairError.value = res.error
+    await refresh()
+  } catch {
+    repairError.value = '修复失败，请稍后重试'
+  } finally {
+    repairing.value = false
+  }
+}
 </script>
 
 <template>
   <div
     v-if="visible"
     class="persist-bar"
-    :class="protection || paused ? 'persist-danger' : 'persist-warn'"
+    :class="
+      protection || diskFull || quarantined || paused
+        ? 'persist-danger'
+        : 'persist-warn'
+    "
     role="status"
     aria-live="polite"
   >
     <span class="pb-icon" aria-hidden="true">⚠</span>
-    <span class="pb-summary">{{ summary }}</span>
+    <span class="pb-summary">{{ repairError || summary }}</span>
+    <button
+      v-if="quarantined"
+      class="pb-btn"
+      :disabled="repairing"
+      title="按当前内存数据重建元数据快照并清理增量日志"
+      @click="repair"
+    >
+      {{ repairing ? '修复中…' : '修复' }}
+    </button>
     <button
       class="pb-btn"
       title="隐藏本浮条（状态变化后会重新出现）"
@@ -196,5 +253,12 @@ const summary = computed(() => {
 .pb-btn:hover {
   border-color: var(--accent);
   color: var(--accent);
+}
+
+.pb-btn:disabled {
+  opacity: 0.6;
+  cursor: default;
+  border-color: var(--glass-border);
+  color: var(--text);
 }
 </style>

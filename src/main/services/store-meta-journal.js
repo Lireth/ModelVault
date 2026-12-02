@@ -20,7 +20,10 @@ import {
  * - 每个批次由 atomicWriteFile 原子写入（独立文件），避免 append 半行；
  * - 批次携带单调递增 seq，快照记录已合并代际，加载时跳过旧批次；
  * - 损坏批次隔离（删除）后继续回放后续批次——一个坏文件不让之后
- *   所有增量永久无法加载。
+ *   所有增量永久无法加载；
+ * - 被隔离批次名记入 metaState.journalQuarantined（O1 恢复流程）：加载完成后
+ *   由 store-meta 向用户提示「部分标注可能丢失」，并经 repairMetaStore 一键
+ *   按内存健康状态重建快照收口。
  */
 
 /**
@@ -161,6 +164,7 @@ export async function loadJournal(snapshotSeq) {
           logger.warn(
             `增量日志批次格式异常（seq 越界或与文件名不一致），已隔离（${name}）`,
           )
+          metaState.journalQuarantined.push(name)
           try {
             await fs.rm(file, { force: true })
           } catch {
@@ -176,6 +180,7 @@ export async function loadJournal(snapshotSeq) {
         // 原子写保证正常情况下不会出现；损坏批次隔离后继续回放后续批次，
         // 避免一个坏文件让之后所有增量永久无法加载
         logger.warn(`增量日志批次损坏，已隔离（${name}）: ${errorMessage(err)}`)
+        metaState.journalQuarantined.push(name)
         try {
           await fs.rm(file, { force: true })
         } catch {

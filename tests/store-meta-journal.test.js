@@ -41,6 +41,7 @@ function resetMetaState(models = {}) {
   metaState.data = { version: 1, models: { ...models } }
   metaState.journalSeq = 0
   metaState.journalEntryCount = 0
+  metaState.journalQuarantined = []
 }
 
 /** 写入一个增量批次文件（默认 12 位零填充文件名，与写盘侧一致） */
@@ -227,6 +228,11 @@ describe('loadJournal 回放语义', () => {
     expect(metaState.data.models['zero.safetensors']).toBeUndefined()
     // 隔离批次不抬升代际：加载基线保持在实际可用批次的代际
     expect(metaState.journalSeq).toBe(2)
+    // O1：隔离批次名如实登记（供加载完成后提示用户并提供一键修复入口）
+    expect(metaState.journalQuarantined.sort()).toEqual([
+      'delta-000000000000.json',
+      'delta-000000000001.json',
+    ])
     await expect(
       fs.access(path.join(journalDir(), 'delta-000000000001.json')),
     ).rejects.toThrow()

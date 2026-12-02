@@ -120,4 +120,6 @@ export const META_SCHEMAS = {
   }),
   // O16 持久化状态中心：无 payload，返回待落盘/写入保护状态快照
   'models:persistenceStatus': vVoid(),
+  // O1 损坏恢复流程：无 payload，按内存健康状态重建全量快照并清理增量日志
+  'models:repairMetaStore': vVoid(),
 }

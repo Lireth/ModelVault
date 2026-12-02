@@ -20,6 +20,8 @@ function makeStatus(overrides = {}) {
     loadUnavailable: false,
     saveRetryFailures: 0,
     retryPaused: false,
+    diskFull: false,
+    journalQuarantined: 0,
     lastErrorAt: 0,
     lastErrorMessage: '',
     ...overrides,
@@ -121,6 +123,46 @@ describe('PersistenceStatusBar', () => {
     await vi.advanceTimersByTimeAsync(2000)
     expect(wrapper.find('.persist-bar').exists()).toBe(false)
     expect(vi.getTimerCount()).toBe(0)
+    wrapper.unmount()
+  })
+
+  it('磁盘空间不足（O2）以 danger 分级展示可执行提示', async () => {
+    const wrapper = await mountBar()
+    setStatus(makeStatus({ diskFull: true, dirtyKeys: 2 }))
+    fireStoreError()
+    await vi.advanceTimersByTimeAsync(0)
+
+    const bar = wrapper.find('.persist-bar')
+    expect(bar.classes()).toContain('persist-danger')
+    expect(bar.text()).toContain('磁盘空间不足')
+    expect(bar.text()).toContain('释放磁盘空间')
+    wrapper.unmount()
+  })
+
+  it('增量日志损坏（O1）提供一键修复，修复成功后状态收敛并隐藏', async () => {
+    const wrapper = await mountBar()
+    const repairMetaStore = vi.fn(async () => {
+      setStatus(makeStatus())
+      return { repaired: true, clearedBatches: 1 }
+    })
+    window.api.models.repairMetaStore = repairMetaStore
+
+    setStatus(makeStatus({ journalQuarantined: 1 }))
+    fireStoreError()
+    await vi.advanceTimersByTimeAsync(0)
+
+    const bar = wrapper.find('.persist-bar')
+    expect(bar.classes()).toContain('persist-danger')
+    expect(bar.text()).toContain('1 个增量日志批次损坏')
+
+    const repairBtn = bar.findAll('.pb-btn').find((b) => b.text() === '修复')
+    expect(repairBtn).toBeTruthy()
+    await repairBtn.trigger('click')
+    await vi.advanceTimersByTimeAsync(0)
+    await vi.advanceTimersByTimeAsync(0)
+
+    expect(repairMetaStore).toHaveBeenCalledTimes(1)
+    expect(wrapper.find('.persist-bar').exists()).toBe(false)
     wrapper.unmount()
   })
 })
