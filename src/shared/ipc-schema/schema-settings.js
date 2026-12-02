@@ -28,6 +28,8 @@ export const SETTINGS_SCHEMAS = {
       // 协议/格式细化由 normalizeProxyUrl 收口
       proxyMode: vStr({ max: 16 }),
       proxyUrl: vStr({ max: MAX_PROXY_URL_LEN }),
+      // F2 绘画工具目录（引导层/机器级）：路径长度门禁，存在性由发送时校验
+      toolDir: vStr({ max: MAX_LIBRARY_PATH_LENGTH }),
       theme: vStr({ max: 16 }),
       accentColor: vStr({ max: 32 }),
       cardSize: vStr({ max: 16 }),

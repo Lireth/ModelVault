@@ -221,6 +221,8 @@ describe('shared/defaults', () => {
       // O6：网络代理（机器级，引导层）
       'proxyMode',
       'proxyUrl',
+      // F2：绘画工具目录（机器级，引导层）
+      'toolDir',
     ].sort()
     expect(Object.keys(DEFAULT_SETTINGS).sort()).toEqual(expectedKeys)
   })
@@ -241,12 +243,13 @@ describe('shared/defaults', () => {
   })
 
   it('库设置键清单 = 默认设置剔除引导字段（新增字段自动纳入）', () => {
-    // O6：引导层除库列表外还承载机器级网络代理（不随库迁移）
+    // O6：引导层除库列表外还承载机器级网络代理（不随库迁移）；F2 另含工具目录
     expect([...BOOTSTRAP_SETTING_KEYS].sort()).toEqual([
       'modelsFolder',
       'modelsFolders',
       'proxyMode',
       'proxyUrl',
+      'toolDir',
     ])
     const expected = Object.keys(DEFAULT_SETTINGS)
       .filter((key) => !BOOTSTRAP_SETTING_KEYS.includes(key))

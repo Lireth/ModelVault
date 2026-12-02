@@ -36,6 +36,10 @@ export const DEFAULT_SETTINGS = Object.freeze({
   proxyMode: 'system',
   // 手动代理地址（proxyMode=manual 时生效）：http(s):// 或 socks5://host:port
   proxyUrl: '',
+  // 绘画工具目录（F2，机器级设置：WebUI/ComfyUI 的模型目录）：
+  // 「发送到工具目录」按文件名扁平复制模型与同名 sidecar（只复制不移动），
+  // 与代理同理随系统留存、不随模型库迁移
+  toolDir: '',
   // NSFW 示例图模糊样式：清单页（网格/列表）中被标记 NSFW 的模型封面与
   // 示例图按所选样式模糊展示（红色 NSFW 标记不受影响）；详情页图片始终不模糊。
   // off 关闭 / blur 标准模糊 / heavy 重度模糊（高码，内容不可辨）
@@ -76,6 +80,8 @@ export const BOOTSTRAP_SETTING_KEYS = Object.freeze([
   // 打开时不应继承原机器的代理端口——与引导层同样的「不随库走」语义
   'proxyMode',
   'proxyUrl',
+  // F2：绘画工具目录同样是「这台电脑上的工具路径」，换机打开库不应继承
+  'toolDir',
 ])
 
 /**
@@ -131,4 +137,6 @@ export const SETTINGS_FORM_FIELDS = Object.freeze([
   // 保存后主进程立即 session.setProxy 生效（无需重启）
   { key: 'proxyMode', kind: 'string', fallback: 'system' },
   { key: 'proxyUrl', kind: 'string', fallback: '' },
+  // F2 绘画工具目录：路径由「选择目录」对话框写入（表单仅承载当前值）
+  { key: 'toolDir', kind: 'string', fallback: '' },
 ])

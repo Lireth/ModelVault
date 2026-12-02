@@ -23,6 +23,7 @@ import {
   precheckTransfer,
   transferModelsToLibrary,
 } from '../../services/library-transfer'
+import { MAX_TOOL_SEND_IDS, sendModelsToToolDir } from '../../services/tool-dir'
 import {
   withMaintenanceLock,
   wrapHandler,
@@ -221,6 +222,22 @@ export function registerMoveHandlers() {
       return precheckTransfer({ ids, targetRoot, mode })
     },
     { errorPrefix: '跨库传输预检失败' },
+  )
+
+  // 发送到绘画工具目录（F2）：只复制模型 + 同名 sidecar 到引导层配置的工具
+  // 目录（扁平落点、同名不覆盖），库内副本与标注不受影响
+  wrapHandler(
+    'models:sendToToolDir',
+    async (event, { ids } = {}) => {
+      if (!Array.isArray(ids) || ids.length === 0) {
+        return { error: '没有可发送的模型' }
+      }
+      if (ids.length > MAX_TOOL_SEND_IDS) {
+        return { error: `单次最多发送 ${MAX_TOOL_SEND_IDS} 个模型` }
+      }
+      return sendModelsToToolDir(ids)
+    },
+    { errorPrefix: '发送到工具目录失败' },
   )
 
   // 一键移动文件（自动标签整理）：根目录创建 LoRA 文件夹及其下 7 个标签

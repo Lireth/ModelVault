@@ -57,13 +57,14 @@ function defaultSettings() {
   }
 }
 
-/** 默认引导设置（O6 起含机器级网络代理配置） */
+/** 默认引导设置（O6 起含机器级网络代理配置；F2 起含绘画工具目录） */
 export function defaultBootstrapSettings() {
   return {
     modelsFolder: '',
     modelsFolders: [],
     proxyMode: DEFAULT_SETTINGS.proxyMode,
     proxyUrl: DEFAULT_SETTINGS.proxyUrl,
+    toolDir: DEFAULT_SETTINGS.toolDir,
   }
 }
 
@@ -280,6 +281,13 @@ export function normalizeBootstrapSettings(raw) {
       ? raw.proxyMode
       : DEFAULT_SETTINGS.proxyMode,
     proxyUrl: normalizeProxyUrl(raw?.proxyUrl),
+    // F2：绘画工具目录只做 trim + 长度收口（不校验存在性——工具目录可能
+    // 暂时离线/在移动硬盘上，发送时会给出明确错误）
+    toolDir:
+      typeof raw?.toolDir === 'string' &&
+      raw.toolDir.trim().length <= MAX_LIBRARY_PATH_LENGTH
+        ? raw.toolDir.trim()
+        : '',
   }
 }
 

@@ -194,6 +194,28 @@ export function registerLibraryHandlers() {
     { errorPrefix: '选择文件夹失败' },
   )
 
+  // 选择绘画工具目录（F2）：只写引导层设置（机器级），不触碰库列表；
+  // 目录存在性由发送时校验（工具可能装在移动硬盘/暂时离线）
+  wrapHandler(
+    'models:chooseToolDir',
+    async (event) => {
+      const win = BrowserWindow.fromWebContents(event.sender)
+      const result = await dialog.showOpenDialog(
+        /** @type {import('electron').BrowserWindow} */ (win),
+        {
+          title: '选择绘画工具模型目录（WebUI / ComfyUI）',
+          properties: ['openDirectory'],
+        },
+      )
+      if (result.canceled || result.filePaths.length === 0) return null
+      const toolDir = /** @type {string} */ (result.filePaths[0])
+      await updateSettings({ toolDir })
+      logger.info(`绘画工具目录已设置: ${toolDir}`)
+      return toolDir
+    },
+    { errorPrefix: '选择工具目录失败' },
+  )
+
   // 跨库存储总览（FN-01）：只读汇总各库索引/元数据，输出跨库重复组与
   // 可释放空间。不获取维护锁、不切换当前根——可在扫描/备份期间安全调用
   wrapHandler('models:crossLibraryOverview', () => collectLibraryOverview(), {

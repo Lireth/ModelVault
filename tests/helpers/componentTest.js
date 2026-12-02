@@ -78,6 +78,16 @@ function makeComponentApiMock() {
       transferToLibrary: vi.fn(() =>
         Promise.resolve({ transferred: 0, skipped: [], failed: [] }),
       ),
+      // F2：发送到绘画工具目录与目录选择
+      sendToToolDir: vi.fn(() =>
+        Promise.resolve({
+          copied: 1,
+          toolDir: 'D:\\tools',
+          skipped: [],
+          failed: [],
+        }),
+      ),
+      chooseToolDir: vi.fn(() => Promise.resolve(null)),
       // F5：跨库传输预检（默认干净报告，不追加确认层）
       transferPrecheck: vi.fn(() =>
         Promise.resolve({

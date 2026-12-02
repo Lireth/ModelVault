@@ -24,6 +24,7 @@ import {
   saveModelData,
   selectedModel,
   showContextMenu,
+  state,
   toast,
 } from '../store/appStore'
 
@@ -139,6 +140,41 @@ watch(
     renameOpen.value = false
   },
 )
+
+/* ---------------- 发送到绘画工具目录（F2） ---------------- */
+
+/** 发送在途（按钮禁用，防连点重复复制） */
+const sendingToTool = ref(false)
+
+/**
+ * 把当前模型（含同名 sidecar）复制到设置页配置的绘画工具目录：
+ * 只复制不移动——库内副本与标注始终保留；目标同名文件跳过不覆盖。
+ */
+async function onSendToTool() {
+  const model = selectedModel.value
+  if (!model || sendingToTool.value) return
+  sendingToTool.value = true
+  try {
+    const res = await window.api.models.sendToToolDir([model.id])
+    if (res?.error) {
+      toast('error', res.error)
+      return
+    }
+    if (res?.failed?.length) {
+      toast('warn', `发送失败: ${res.failed[0].error}`)
+      return
+    }
+    if (res?.skipped?.length) {
+      toast('info', '目标目录已存在同名文件，已跳过（未覆盖）')
+      return
+    }
+    toast('success', `已发送到 ${res.toolDir}`)
+  } catch (err) {
+    toast('error', `发送到工具目录失败: ${err.message}`)
+  } finally {
+    sendingToTool.value = false
+  }
+}
 </script>
 
 <template>
@@ -209,6 +245,16 @@ watch(
             </button>
             <button class="btn" @click="revealModel(selectedModel.id)">
               打开所在文件夹
+            </button>
+            <!-- F2 发送到绘画工具目录：仅在该机器已配置工具目录时出现 -->
+            <button
+              v-if="state.settings.toolDir"
+              class="btn"
+              :disabled="sendingToTool"
+              title="复制模型与同名 sidecar 到绘画工具目录（只复制不移动，同名不覆盖）"
+              @click="onSendToTool"
+            >
+              {{ sendingToTool ? '发送中…' : '发送到工具目录' }}
             </button>
             <button class="wc-btn" title="关闭" @click="closeDetail">
               <svg
