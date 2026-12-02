@@ -78,6 +78,8 @@ export async function loadData() {
   metaState.dirtyKeys = new Set()
   metaState.journalSeq = 0
   metaState.journalEntryCount = 0
+  // 快照体积未知（无快照/读取失败）：合并阈值取下限，快照写入后按实际体积换算
+  metaState.snapshotBytes = 0
   metaState.hasSnapshot = false
   metaState.pendingSnapshot = false
   metaState.mutationVersion = 0
@@ -100,6 +102,8 @@ export async function loadData() {
     // B-04：磁盘文件同样按不可信输入处理（可能由恶意备份写入或外部编辑）
     metaState.data = normalizeStoreData(parsed)
     metaState.hasSnapshot = true
+    // PERF：记录快照体积，启动后的增量合并在大库上自动放宽阈值
+    metaState.snapshotBytes = Buffer.byteLength(text)
     // journalSeq 属不可信输入（B-04）：越界/非整数回退 0 并从头回放增量自愈，
     // 防止外部编辑出的超大代际让后续正常增量被「快照已包含」静默跳过
     snapshotSeq = normalizeSnapshotSeq(parsed?.journalSeq)

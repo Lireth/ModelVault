@@ -53,6 +53,7 @@ import {
 import { normalizeBootstrapSettings } from '../src/main/services/store-settings-normalize'
 import { LIBRARY_SETTING_KEYS } from '../src/shared/defaults'
 import {
+  computeJournalCompactThreshold,
   setSaveRetryDelayForTests,
   setSnapshotWorkerThresholdForTests,
 } from '../src/main/services/store-meta-persist'
@@ -878,6 +879,58 @@ describe('O5 增量落盘与快照合并', () => {
 
     const disk = JSON.parse(await fs.readFile(storeFile(), 'utf-8'))
     expect(Object.keys(disk.models)).toHaveLength(200)
+    await expect(fs.access(journalDir())).rejects.toThrow()
+  })
+
+  it('合并阈值按快照体积换算，并夹在 200~1000 条', () => {
+    expect(computeJournalCompactThreshold(0)).toBe(200)
+    expect(computeJournalCompactThreshold(NaN)).toBe(200)
+    // 1MB 快照：1MB/8KB = 128，低于下限仍取 200
+    expect(computeJournalCompactThreshold(1024 * 1024)).toBe(200)
+    // 4MB：512；8MB 起封顶 1000
+    expect(computeJournalCompactThreshold(4 * 1024 * 1024)).toBe(512)
+    expect(computeJournalCompactThreshold(8 * 1024 * 1024)).toBe(1000)
+    expect(computeJournalCompactThreshold(64 * 1024 * 1024)).toBe(1000)
+  })
+
+  it('快照写入/加载记录体积，作为阈值换算的数据来源', async () => {
+    const abs = await touchModel('meta-size.safetensors')
+    setModelMeta(abs, { alias: '体积' })
+    await saveStoreNow()
+
+    const size = (await fs.stat(storeFile())).size
+    expect(metaState.snapshotBytes).toBe(size)
+    // 小库快照远低于 8KB×200，阈值取下限
+    expect(computeJournalCompactThreshold()).toBe(200)
+
+    await loadData()
+    expect(metaState.snapshotBytes).toBe(size)
+    expect(computeJournalCompactThreshold()).toBe(200)
+  })
+
+  it('大快照不会在 200 条就整库重写：阈值放宽后仅追加日志', async () => {
+    await saveStoreNow() // 建立基线快照
+    // 模拟大库：上次快照体积 8MB（阈值封顶 1000 条）
+    metaState.snapshotBytes = 8 * 1024 * 1024
+    expect(computeJournalCompactThreshold()).toBe(1000)
+
+    for (let i = 0; i < 200; i++) {
+      setModelMeta(path.join(root, `big-${i}.safetensors`), { alias: `m${i}` })
+    }
+    await saveStoreDeltaNow()
+
+    // 200 条未达 1000 条阈值：只写日志，store.json 未被整库重写
+    const disk = JSON.parse(await fs.readFile(storeFile(), 'utf-8'))
+    expect(Object.keys(disk.models)).toHaveLength(0)
+    expect(metaState.journalEntryCount).toBe(200)
+    expect((await fs.readdir(journalDir())).length).toBeGreaterThan(0)
+
+    // 体积回落后阈值回到下限：同一累计量在下次保存即触发合并
+    metaState.snapshotBytes = 0
+    setModelMeta(path.join(root, 'trigger.safetensors'), { alias: 'trigger' })
+    await saveStoreDeltaNow()
+    const merged = JSON.parse(await fs.readFile(storeFile(), 'utf-8'))
+    expect(Object.keys(merged.models)).toHaveLength(201)
     await expect(fs.access(journalDir())).rejects.toThrow()
   })
 

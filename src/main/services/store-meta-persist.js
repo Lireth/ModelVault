@@ -24,8 +24,8 @@ import { errorCode, errorMessage } from '../../shared/error-text'
 /**
  * 关联存储落盘链（O5/O1 自 store-meta.js 拆出）：
  * 防抖保存（SAVE_DELAY）→ 统一写盘入口 runSave → 增量日志或全量快照：
- * - 背景保存只写变化键的增量日志（.modelvault/journal/），达到
- *   JOURNAL_COMPACT_ENTRIES 阈值自动合并为紧凑快照并清空日志；
+ * - 背景保存只写变化键的增量日志（.modelvault/journal/），累计条目达到
+ *   随快照体积自适应的合并阈值（200~1000 条）时自动合并为紧凑快照并清空日志；
  * - 写盘并发排队：写盘进行中收到的新请求登记 pendingSave/pendingSnapshot，
  *   完成后补写一次，绝不丢失；
  * - 库目录离线（被移动/盘符未挂载）时跳过序列化与写盘，脏数据保留在内存
@@ -40,10 +40,37 @@ import { errorCode, errorMessage } from '../../shared/error-text'
 const SAVE_DELAY = 500
 
 /**
- * 增量日志合并阈值（O5）：背景保存累计的脏键/日志条目达到该值即写一次
+ * 增量日志合并阈值（O5/PERF）：背景保存累计的脏键/日志条目达到阈值即写一次
  * 全量快照并清空日志；退出、备份、切库、备份恢复等路径强制快照。
+ *
+ * 阈值随快照体积自适应：固定 200 条时，单位编辑的摊还写盘量 = 快照字节 / 200，
+ * 大库（数 MB 快照）相当于每次编辑额外多写数十 KB。这里按「上次快照字节数 ÷
+ * 单次编辑摊销预算」换算，使摊还量稳定在预算量级；小库仍按下限 200 条
+ * （避免日志文件过多），超大库封顶 1000 条（避免快照长期不合并、回放变慢）。
+ * 快照体积未知（首次快照前）时取下限。
  */
-const JOURNAL_COMPACT_ENTRIES = 200
+const JOURNAL_COMPACT_ENTRIES_MIN = 200
+const JOURNAL_COMPACT_ENTRIES_MAX = 1000
+/** 单次编辑允许摊还的快照写盘预算（字节） */
+const JOURNAL_COMPACT_BYTES_PER_ENTRY = 8 * 1024
+
+/**
+ * 计算当前库的增量日志合并阈值：快照越大，允许累计的日志条目越多，
+ * 保证「每次编辑摊还的快照写盘量」不随库规模增长。
+ * @param {number} [snapshotBytes] 上次快照文本字节数（缺省读内存状态）
+ * @returns {number} 合并阈值（条目数，夹在 200~1000）
+ */
+export function computeJournalCompactThreshold(
+  snapshotBytes = metaState.snapshotBytes,
+) {
+  const bytes =
+    Number.isFinite(snapshotBytes) && snapshotBytes > 0 ? snapshotBytes : 0
+  const entries = Math.ceil(bytes / JOURNAL_COMPACT_BYTES_PER_ENTRY)
+  return Math.min(
+    JOURNAL_COMPACT_ENTRIES_MAX,
+    Math.max(JOURNAL_COMPACT_ENTRIES_MIN, entries),
+  )
+}
 
 /**
  * 全量快照超过该模型数时把 JSON.stringify 移入序列化线程（OPT-03）：
@@ -318,7 +345,8 @@ async function writeSnapshot(rootAtStart) {
       : JSON.stringify(payload)
   // O2 空间预检：磁盘已无足够空间时直接降级为「保留在内存 + 明确提示」，
   // 不再把一版必然失败的快照写进去（半写临时文件还会挤占所剩无几的空间）
-  if (!(await hasSpaceForSnapshot(getDataDir(), Buffer.byteLength(text)))) {
+  const snapshotBytes = Buffer.byteLength(text)
+  if (!(await hasSpaceForSnapshot(getDataDir(), snapshotBytes))) {
     metaState.diskFull = true
     notifyStoreSaveError(
       new Error(
@@ -338,6 +366,8 @@ async function writeSnapshot(rootAtStart) {
   }
   metaState.hasSnapshot = true
   metaState.journalEntryCount = 0
+  // 记录快照体积：下一次增量日志合并阈值按它换算（大库不在 200 条就整库重写）
+  metaState.snapshotBytes = snapshotBytes
   if (metaState.mutationVersion === versionAtWrite) metaState.dirtyKeys.clear()
   // O2：落盘成功即解除空间不足降级（用户释放空间后的首次写盘恢复常态）
   metaState.diskFull = false
@@ -472,7 +502,8 @@ async function runSaveOnce(forceSnapshot) {
     if (
       forceSnapshot ||
       !metaState.hasSnapshot ||
-      metaState.journalEntryCount + keys.length >= JOURNAL_COMPACT_ENTRIES
+      metaState.journalEntryCount + keys.length >=
+        computeJournalCompactThreshold()
     ) {
       wrote = await writeSnapshot(rootAtStart)
     } else if (keys.length > 0) {
