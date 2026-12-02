@@ -216,6 +216,9 @@ describe('shared/defaults', () => {
       'hashWarmupConcurrency',
       'autoBackup',
       'savedViews',
+      // O6：网络代理（机器级，引导层）
+      'proxyMode',
+      'proxyUrl',
     ].sort()
     expect(Object.keys(DEFAULT_SETTINGS).sort()).toEqual(expectedKeys)
   })
@@ -236,9 +239,12 @@ describe('shared/defaults', () => {
   })
 
   it('库设置键清单 = 默认设置剔除引导字段（新增字段自动纳入）', () => {
+    // O6：引导层除库列表外还承载机器级网络代理（不随库迁移）
     expect([...BOOTSTRAP_SETTING_KEYS].sort()).toEqual([
       'modelsFolder',
       'modelsFolders',
+      'proxyMode',
+      'proxyUrl',
     ])
     const expected = Object.keys(DEFAULT_SETTINGS)
       .filter((key) => !BOOTSTRAP_SETTING_KEYS.includes(key))
@@ -246,8 +252,14 @@ describe('shared/defaults', () => {
     expect([...LIBRARY_SETTING_KEYS].sort()).toEqual(expected)
   })
 
-  it('设置页表单字段均来自库设置清单且无重复', () => {
-    const allowed = new Set(LIBRARY_SETTING_KEYS)
+  it('设置页表单字段均来自可持久化设置键且无重复', () => {
+    // 表单可编辑「库层 + 引导层」两类字段：主进程 updateSettings 按
+    // BOOTSTRAP_SETTING_KEYS 分层落盘，故两者都属可持久化集合；
+    // 未登记的键会「改了但保存不生效」，此断言即拦截该类漂移
+    const allowed = new Set([
+      ...LIBRARY_SETTING_KEYS,
+      ...BOOTSTRAP_SETTING_KEYS,
+    ])
     const keys = SETTINGS_FORM_FIELDS.map((field) => field.key)
     expect(new Set(keys).size).toBe(keys.length)
     for (const field of SETTINGS_FORM_FIELDS) {

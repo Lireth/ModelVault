@@ -1,6 +1,7 @@
 import { filteredModels } from './filter'
 import { formatParamSummary } from './format'
 import {
+  state,
   subCategoryInfo,
   typeInfo,
   effectiveFavorite,
@@ -282,6 +283,139 @@ export async function exportModelList(format) {
     return true
   } catch (err) {
     toast('error', `导出模型清单失败: ${errorMessage(err)}`)
+    return false
+  }
+}
+
+/* ---------------- 使用统计导出（O7） ---------------- */
+
+/**
+ * 使用轨迹行（O7 统计页导出）：以「打开次数 / 最近打开」为主轴，
+ * 供外部留存与清理决策（长期未用模型的取舍依据）。
+ * 排序：打开次数降序 → 最近打开时间降序 → 名称，从未打开的自然排在末尾。
+ * @param {any[]} models 模型对象列表（统计页口径为全库）
+ * @returns {Array<Record<string, any>>}
+ */
+export function buildUsageRows(models) {
+  const rows = (Array.isArray(models) ? models : []).map((m) => {
+    const openCount = Number.isInteger(m.openCount) ? m.openCount : 0
+    const lastOpenedAt = Number.isFinite(m.lastOpenedAt) ? m.lastOpenedAt : 0
+    return {
+      name: m.name || '',
+      alias: m.alias || '',
+      typeLabel: typeInfo(m.type).label,
+      sizeBytes: Number.isFinite(m.size) ? m.size : 0,
+      rating: effectiveRating(m),
+      favorite: effectiveFavorite(m),
+      openCount,
+      lastOpenedAt,
+      lastOpened: lastOpenedAt ? new Date(lastOpenedAt).toISOString() : '',
+      neverOpened: lastOpenedAt === 0,
+      tags: Array.isArray(m.tags) ? m.tags : [],
+      path: m.id || '',
+    }
+  })
+  rows.sort(
+    (a, b) =>
+      b.openCount - a.openCount ||
+      b.lastOpenedAt - a.lastOpenedAt ||
+      a.name.localeCompare(b.name),
+  )
+  return rows
+}
+
+/**
+ * 生成使用统计 CSV（列序为导出契约；中文 BOM，Excel 可直接打开）
+ * @param {Array<Record<string, any>>} rows buildUsageRows 的结果
+ * @returns {string}
+ */
+export function buildUsageCsv(rows) {
+  const header = [
+    '名称',
+    '别名',
+    '分类',
+    '文件大小(字节)',
+    '评分',
+    '收藏',
+    '打开次数',
+    '最近打开',
+    '从未打开',
+    '标签',
+    '文件路径',
+  ]
+  // 数值列：文件大小(3)、评分(4)、打开次数(6)——避免负数/科学计数法被公式中和
+  const numericColumns = new Set([3, 4, 6])
+  const lines = [header.map((cell) => csvCell(cell)).join(',')]
+  for (const row of rows) {
+    lines.push(
+      [
+        row.name,
+        row.alias,
+        row.typeLabel,
+        row.sizeBytes,
+        row.rating,
+        row.favorite ? '是' : '否',
+        row.openCount,
+        row.lastOpened,
+        row.neverOpened ? '是' : '否',
+        row.tags.join(' | '),
+        row.path,
+      ]
+        .map((cell, column) => csvCell(cell, numericColumns.has(column)))
+        .join(','),
+    )
+  }
+  return `\uFEFF${lines.join(CSV_EOL)}${CSV_EOL}`
+}
+
+/**
+ * 生成使用统计 JSON（保留结构化字段，便于二次分析）
+ * @param {Array<Record<string, any>>} rows
+ * @returns {string}
+ */
+export function buildUsageJson(rows) {
+  return `${JSON.stringify(rows, null, 2)}\n`
+}
+
+/**
+ * 导出当前库的使用统计（O7）：统计页全库口径（含隐藏的 NSFW 模型），
+ * 与清单导出共用主进程保存对话框通道（kind 区分标题与默认文件名）。
+ * @param {'csv'|'json'} format 导出格式
+ * @returns {Promise<boolean>} 是否成功写出
+ */
+export async function exportUsageStats(format) {
+  if (format !== 'csv' && format !== 'json') {
+    toast('error', '不支持的导出格式')
+    return false
+  }
+  const rows = buildUsageRows(state.models)
+  if (rows.length === 0) {
+    toast('warn', '当前模型库为空，没有可导出的使用记录')
+    return false
+  }
+  const content = format === 'csv' ? buildUsageCsv(rows) : buildUsageJson(rows)
+  if (content.length > MAX_CONTENT_CHARS) {
+    toast('error', '导出内容过大，请缩小模型库范围后重试')
+    return false
+  }
+  try {
+    const res = await window.api.models.exportModelList({
+      format,
+      content,
+      kind: 'usage',
+    })
+    if (res?.canceled) return false
+    if (res?.error) {
+      toast('error', res.error)
+      return false
+    }
+    toast(
+      'success',
+      `已导出 ${rows.length} 条使用记录（${format.toUpperCase()}）`,
+    )
+    return true
+  } catch (err) {
+    toast('error', `导出使用统计失败: ${errorMessage(err)}`)
     return false
   }
 }

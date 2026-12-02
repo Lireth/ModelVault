@@ -20,6 +20,13 @@ defineProps({
   form: { type: Object, required: true },
 })
 
+/** 网络代理模式展示项（O6）：key 与 shared/app-enums.PROXY_MODE_KEYS 同源 */
+const PROXY_MODE_OPTIONS = [
+  { key: 'system', label: '跟随系统' },
+  { key: 'direct', label: '直连' },
+  { key: 'manual', label: '手动' },
+]
+
 /** 更改模型文件夹（复用全局逻辑：选择后自动重新扫描） */
 async function onChangeFolder() {
   await chooseFolder()
@@ -116,6 +123,42 @@ async function onImportModels(mode) {
       <input v-model="form.civitaiEnabled" type="checkbox" class="switch" />
     </label>
 
+    <!-- O6 网络代理：机器级设置（随系统留存，不随模型库迁移） -->
+    <div class="setting-row">
+      <div class="setting-info">
+        <span class="setting-title">网络代理</span>
+        <span class="setting-desc"
+          >影响 Civitai 识别、示例图代理与应用内更新下载。跟随系统使用 Windows
+          代理设置；直连忽略系统代理；手动可指定本机代理端口（保存后立即生效，
+          地址需带协议 http:// / https:// /
+          socks5://，格式不合法时保存会被忽略）</span
+        >
+      </div>
+      <div class="proxy-controls">
+        <div class="seg-group">
+          <button
+            v-for="m in PROXY_MODE_OPTIONS"
+            :key="m.key"
+            type="button"
+            class="seg-btn"
+            :class="{ active: form.proxyMode === m.key }"
+            @click="form.proxyMode = m.key"
+          >
+            {{ m.label }}
+          </button>
+        </div>
+        <input
+          v-if="form.proxyMode === 'manual'"
+          v-model="form.proxyUrl"
+          class="proxy-input"
+          type="text"
+          spellcheck="false"
+          placeholder="http://127.0.0.1:7890"
+          title="支持 http://、https://、socks5:// 地址（含端口）"
+        />
+      </div>
+    </div>
+
     <!-- NSFW 示例图模糊样式（off/blur/heavy 三档分段选择，替代旧开关） -->
     <div class="setting-row">
       <div class="setting-info">
@@ -152,3 +195,29 @@ async function onImportModels(mode) {
     </label>
   </div>
 </template>
+
+<style scoped>
+/* 代理控件行：分段选择与地址输入同行（手动档才出现输入框） */
+.proxy-controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.proxy-input {
+  width: 200px;
+  padding: 6px 10px;
+  border: 1px solid var(--glass-border);
+  border-radius: var(--radius-md);
+  background: color-mix(in srgb, var(--bg) 55%, transparent);
+  color: var(--text);
+  font-size: var(--font-xs);
+  outline: none;
+  transition: border-color var(--dur-fast) var(--ease-out);
+}
+
+.proxy-input:focus {
+  border-color: var(--accent);
+}
+</style>

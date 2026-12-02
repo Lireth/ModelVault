@@ -6,6 +6,8 @@ import { coverImageUrl, state } from '../../store/appStore'
 /**
  * 全屏画廊模式：详情页预览图的全屏浏览层（Teleport 到 body）。
  * - 缩放：滚轮（以光标为锚点）/ 工具栏按钮 / 双击在适应与 2.5 倍间切换；
+ * - 旋转：工具栏/`R`（`Shift+R` 反向）90° 步进——Civitai 示例图与用户
+ *   截图存在方向错误的场景，旋转属查看态（不写回封面文件，切图复位）；
  * - 平移：左键拖拽（指针捕获，拖出窗口不丢手势），切换图片或复位时归零；
  * - 切换：← → 方向键 / 两侧按钮，相邻图自动预加载避免白闪；
  * - 快捷键：Esc 关闭、Delete 删除当前、D 设为默认、+/-/0 缩放控制
@@ -92,13 +94,30 @@ const MAX_SCALE = 8
 const scale = ref(1)
 const tx = ref(0)
 const ty = ref(0)
+/** 查看态旋转角（0/90/180/270，顺时针为正）：切图与复位时归零 */
+const rotation = ref(0)
 const dragging = ref(false)
 
 function resetView() {
   scale.value = 1
   tx.value = 0
   ty.value = 0
+  rotation.value = 0
 }
+
+/**
+ * 90° 步进旋转（O8）：仅作用于查看态，不修改磁盘上的封面文件。
+ * @param {number} step 方向（1 顺时针 / -1 逆时针）
+ */
+function rotate(step) {
+  rotation.value = (rotation.value + step * 90 + 360) % 360
+}
+
+/** 工具栏状态文案（缩放百分比；有旋转时追加角度，避免模板内嵌条件文本） */
+const zoomLabel = computed(() => {
+  const pct = `${Math.round(scale.value * 100)}%`
+  return rotation.value ? `${pct} · ${rotation.value}°` : pct
+})
 
 /**
  * 以 (cx, cy)（相对舞台中心）为锚点缩放：锚点下的图像内容保持不动。
@@ -219,6 +238,13 @@ function onKeydown(e) {
       e.stopPropagation()
       resetView()
       break
+    case 'r':
+    case 'R':
+      // 旋转查看（O8）：Shift+R 逆时针，R 顺时针
+      e.preventDefault()
+      e.stopPropagation()
+      rotate(e.shiftKey ? -1 : 1)
+      break
   }
 }
 
@@ -272,7 +298,9 @@ onBeforeUnmount(() => {
           :alt="`预览图 ${index + 1}`"
           class="gallery-img"
           :class="{ grabbing: dragging }"
-          :style="{ transform: `translate(${tx}px, ${ty}px) scale(${scale})` }"
+          :style="{
+            transform: `translate(${tx}px, ${ty}px) scale(${scale}) rotate(${rotation}deg)`,
+          }"
           draggable="false"
           @error="onImgError(current.path)"
         />
@@ -371,7 +399,7 @@ onBeforeUnmount(() => {
         <span
           class="gallery-zoom"
           title="滚轮缩放；双击图片在适应与 2.5 倍间切换"
-          >{{ Math.round(scale * 100) }}%</span
+          >{{ zoomLabel }}</span
         >
         <button
           class="gallery-btn"
@@ -394,7 +422,21 @@ onBeforeUnmount(() => {
         </button>
         <button
           class="gallery-btn gallery-text-btn"
-          title="复位缩放与平移（0）"
+          title="逆时针旋转 90°（Shift+R）"
+          @click="rotate(-1)"
+        >
+          ↺ 90°
+        </button>
+        <button
+          class="gallery-btn gallery-text-btn"
+          title="顺时针旋转 90°（R）"
+          @click="rotate(1)"
+        >
+          ↻ 90°
+        </button>
+        <button
+          class="gallery-btn gallery-text-btn"
+          title="复位缩放、平移与旋转（0）"
           @click="resetView"
         >
           复位

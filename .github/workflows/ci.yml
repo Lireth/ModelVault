@@ -214,6 +214,12 @@ jobs:
           }
           Write-Host "编译产物完整: main / preload / renderer 三端入口均存在"
 
+      # O10 产物体积基线（防回归）：out/ 三端总字节与提交的基线对比，超出
+      # 允许增长即失败（便携 EXE 体积直接影响首启解压与分发；基线在体积
+      # 变化合理时用 `npm run size:baseline` 更新并随代码提交）
+      - name: 产物体积基线检查
+        run: npm run size:check
+
       # ---------- 启动冒烟（V-05） ----------
 
       # 编译产物冒烟：真实启动 Electron，验证主窗口/生产页面加载/preload+

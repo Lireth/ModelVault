@@ -2425,6 +2425,50 @@ describe('引导设置路径规范化口径（#165，与 schema 同源）', () =
     const res = normalizeBootstrapSettings({ modelsFolder: overLimit })
     expect(res.modelsFolder).toBe('')
   })
+
+  // O6 网络代理（机器级，引导层）：模式枚举收口 + 地址协议白名单
+  it('代理模式非法回退跟随系统，地址仅接受带协议绝对地址', () => {
+    expect(normalizeBootstrapSettings({ proxyMode: 'hack' }).proxyMode).toBe(
+      'system',
+    )
+    expect(normalizeBootstrapSettings({ proxyMode: 'manual' }).proxyMode).toBe(
+      'manual',
+    )
+    const ok = normalizeBootstrapSettings({
+      proxyMode: 'manual',
+      proxyUrl: '  http://127.0.0.1:7890  ',
+    })
+    expect(ok.proxyUrl).toBe('http://127.0.0.1:7890')
+    expect(
+      normalizeBootstrapSettings({ proxyUrl: 'socks5://127.0.0.1:1080' })
+        .proxyUrl,
+    ).toBe('socks5://127.0.0.1:1080')
+    // 无协议 / 非白名单协议 / 超长：一律回退空串（不把非法规则交给 setProxy）
+    for (const bad of [
+      '127.0.0.1:7890',
+      'ftp://127.0.0.1:21',
+      'http://',
+      `http://${'x'.repeat(200)}`,
+    ]) {
+      expect(normalizeBootstrapSettings({ proxyUrl: bad }).proxyUrl).toBe('')
+    }
+  })
+
+  it('仅提交代理字段的补丁也写入引导层（分层判定按键归属）', async () => {
+    await loadSettings()
+    try {
+      await updateSettings({
+        proxyMode: 'manual',
+        proxyUrl: 'http://10.0.0.1:8080',
+      })
+      const settings = getSettings()
+      expect(settings.proxyMode).toBe('manual')
+      expect(settings.proxyUrl).toBe('http://10.0.0.1:8080')
+    } finally {
+      // 复位全局设置，避免机器级代理影响后续用例
+      await updateSettings({ proxyMode: 'system', proxyUrl: '' })
+    }
+  })
 })
 
 describe('存储加载错误分级（O1 fail-closed）', () => {

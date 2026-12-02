@@ -29,6 +29,13 @@ export const DEFAULT_SETTINGS = Object.freeze({
   // Civitai 在线识别（详情页按文件哈希反查模型页并一键补全空缺信息）；
   // 仅用户点击识别/补全时发起网络请求，无后台流量
   civitaiEnabled: true,
+  // 网络代理（O6，机器级设置：存放在引导层，不随模型文件夹迁移）：
+  // system 跟随系统代理（默认，与既有无代理配置时的行为一致）/
+  // direct 直连（绕过系统代理）/ manual 手动地址（proxyUrl）。
+  // 作用于 Civitai 识别、示例图/视频代理、应用内更新下载等全部主进程网络栈
+  proxyMode: 'system',
+  // 手动代理地址（proxyMode=manual 时生效）：http(s):// 或 socks5://host:port
+  proxyUrl: '',
   // NSFW 示例图模糊样式：清单页（网格/列表）中被标记 NSFW 的模型封面与
   // 示例图按所选样式模糊展示（红色 NSFW 标记不受影响）；详情页图片始终不模糊。
   // off 关闭 / blur 标准模糊 / heavy 重度模糊（高码，内容不可辨）
@@ -61,6 +68,10 @@ export const DEFAULT_SETTINGS = Object.freeze({
 export const BOOTSTRAP_SETTING_KEYS = Object.freeze([
   'modelsFolder',
   'modelsFolders',
+  // O6：网络代理是机器级配置（同一台电脑共用一套代理），库文件夹换机
+  // 打开时不应继承原机器的代理端口——与引导层同样的「不随库走」语义
+  'proxyMode',
+  'proxyUrl',
 ])
 
 /**
@@ -84,6 +95,8 @@ export const LIBRARY_SETTING_KEYS = Object.freeze(
  * - min：number 字段合法下限
  * 未列入本清单的库字段（viewMode / sortAsc / autoCheckUpdate / savedViews）
  * 由其它入口维护，不属于设置页表单。
+ * O6：proxyMode / proxyUrl 虽为引导层（机器级）字段，仍随本表单一起编辑
+ * 与提交——保存时由主进程 updateSettings 按 BOOTSTRAP_SETTING_KEYS 分层落盘。
  */
 export const SETTINGS_FORM_FIELDS = Object.freeze([
   { key: 'autoScan', kind: 'boolean', defaultWhenMissing: true },
@@ -110,4 +123,8 @@ export const SETTINGS_FORM_FIELDS = Object.freeze([
     fallback: DEFAULT_SETTINGS.hashWarmupConcurrency,
   },
   { key: 'autoBackup', kind: 'boolean', defaultWhenMissing: true },
+  // O6 网络代理：mode 为三段枚举（system/direct/manual），地址仅在 manual 生效；
+  // 保存后主进程立即 session.setProxy 生效（无需重启）
+  { key: 'proxyMode', kind: 'string', fallback: 'system' },
+  { key: 'proxyUrl', kind: 'string', fallback: '' },
 ])

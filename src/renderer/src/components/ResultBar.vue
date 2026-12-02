@@ -9,6 +9,7 @@ import {
   selectRedundantDuplicates,
   state,
   toast,
+  toggleTagFilter,
   typeInfo,
   visibleModels,
   visibleTags,
@@ -36,8 +37,6 @@ function onSelectRedundant() {
 
 /* ---------------- 多标签筛选（FEAT-01） ---------------- */
 
-/** 同时生效的标签上限（与智能视图 schema 的 tagFilters 上限一致） */
-const MAX_TAG_FILTERS = 20
 /** 无检索词时的快选展示上限：保持下拉轻量，完整标签池由检索覆盖 */
 const QUICK_TAG_LIMIT = 50
 /** 检索命中展示上限：防止一次渲染数千个复选框拖慢下拉 */
@@ -90,24 +89,8 @@ const tagLimitHint = computed(() => {
     : `共 ${total} 个标签，显示前 ${options.length} 个，输入关键词检索全部`
 })
 
-/**
- * 切换单个标签的选中态（多标签为 AND 语义）。
- * 数组整体替换保持 shallowReactive 的数组级响应约定。
- * @param {string} tag 标签
- */
-function toggleTagFilter(tag) {
-  if (
-    !state.tagFilters.includes(tag) &&
-    state.tagFilters.length >= MAX_TAG_FILTERS
-  ) {
-    toast('warn', `最多同时筛选 ${MAX_TAG_FILTERS} 个标签`)
-    return
-  }
-  const next = state.tagFilters.includes(tag)
-    ? state.tagFilters.filter((t) => t !== tag)
-    : [...state.tagFilters, tag]
-  state.tagFilters = next
-}
+// 标签切换动作（多标签 AND 语义）的单一实现见 store/filter/tags.toggleTagFilter，
+// 结果栏下拉与统计页标签云（F6）共用，上限与智能视图 schema 同源
 
 /** 清空标签筛选与检索词 */
 function clearTagFilters() {

@@ -185,7 +185,7 @@ function broadcastTransferProgress(progress) {
 /**
  * 跨库传输模型（IPC 入口）。
  * @param {{ids: string[], targetRoot: string, mode: 'copy'|'move',
- *   signal?: AbortSignal|null}} payload
+ *   signal?: AbortSignal|null|undefined}} payload
  *   ids 为当前库内模型绝对路径；targetRoot 必须是已保存的其他模型库；
  *   mode='copy' 复制（源不动）/ 'move' 移动（成功后清理源文件与源元数据）；
  *   signal 为 OPT-18 opId 取消信号——模型间隙检查，已传输部分保留，

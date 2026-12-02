@@ -20,6 +20,9 @@ export const BACKUP_SCHEMAS = {
     fields: {
       format: vStr({ required: true, max: 16 }),
       content: vStr({ required: true, max: 10 * 1024 * 1024 }),
+      // O7：导出种类——'models'（默认）为模型清单，'usage' 为使用统计
+      // （仅影响保存对话框标题与默认文件名）
+      kind: vStr({ max: 16 }),
     },
   }),
 }

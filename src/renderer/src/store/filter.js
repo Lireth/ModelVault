@@ -22,4 +22,10 @@ export {
   filteredModels,
   applyFiltersWithoutTypeLinkage,
 } from './filter/pipeline'
-export { tagCounts, allTags, visibleTags, typeCounts } from './filter/tags'
+export {
+  tagCounts,
+  allTags,
+  visibleTags,
+  typeCounts,
+  toggleTagFilter,
+} from './filter/tags'
