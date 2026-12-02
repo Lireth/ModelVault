@@ -85,6 +85,18 @@ describe('beginListSnapshot 播种', () => {
     expect(delta.remove).toHaveLength(0)
     expect(delta.unchanged).toBe(1)
   })
+
+  it('播种新库快照时淘汰其它库根的旧条目（切库不累积内存）', () => {
+    const OTHER = 'E:\\models-other'
+    const first = beginListSnapshot(ROOT, [makeModel(`${ROOT}\\a`)])
+    const second = beginListSnapshot(OTHER, [makeModel(`${OTHER}\\b`)])
+    // 旧库快照已淘汰：即使携带正确代际也回退全量（注册表不再引用旧库对象）
+    expect(computeScanDelta(ROOT, first, [makeModel(`${ROOT}\\a`)])).toBeNull()
+    // 新库快照正常：差量可用
+    const delta = computeScanDelta(OTHER, second, [makeModel(`${OTHER}\\b`)])
+    expect(delta).not.toBeNull()
+    expect(delta.unchanged).toBe(1)
+  })
 })
 
 describe('computeScanDelta 差量判定', () => {

@@ -37,6 +37,7 @@ vi.mock('../src/main/services/scanner.js', async (importOriginal) => {
 import {
   computeDecorateCacheLimit,
   decorateModels,
+  estimateDecorateEntryBytes,
   metaSignature,
   primeHeaderInfoCache,
   resolveCoverSafe,
@@ -48,9 +49,11 @@ import {
 import {
   awaitThumbDrain,
   decorateCache,
+  getDecorateCacheBytesForTests,
   getDecorateCacheLimit,
   getThumbDrainPromise,
   resetDecorateCache,
+  setDecorateCacheBudgetForTests,
 } from '../src/main/services/decorate/state'
 import { createSidecarDirListings } from '../src/main/services/decorate/facts'
 import {
@@ -545,6 +548,85 @@ describe('OPT-04 装饰缓存容量与生命周期', () => {
     await decorateModels(models, undefined, { adaptCacheSize: true })
     expect(getDecorateCacheLimit()).toBe(5)
     expect(decorateCache.size).toBe(5)
+  })
+})
+
+describe('装饰缓存字节预算（finding-5：条数之外的体积上限）', () => {
+  it('体积估算随备注/封面/自动解析信息增长，且不做序列化', () => {
+    const base = estimateDecorateEntryBytes({ id: 'a', name: 'a' })
+    const heavy = estimateDecorateEntryBytes({
+      id: 'a',
+      name: 'a',
+      note: 'x'.repeat(2000),
+      covers: [
+        {
+          rel: '.modelvault/covers/1.png',
+          path: 'D:\\m\\.modelvault\\covers\\1.png',
+          url: 'mvimg:///D%3A/m/.modelvault/covers/1.png',
+          thumbPath: 'D:\\m\\.modelvault\\thumbs\\1.jpg',
+          thumbUrl: 'mvimg:///D%3A/m/.modelvault/thumbs/1.jpg',
+        },
+      ],
+      autoInfo: {
+        title: '标题',
+        author: '作者',
+        baseModel: 'sdxl',
+        triggerCandidates: ['t1', 't2'],
+        tensorStats: { dtypes: [{ dtype: 'F16', params: 1, tensors: 2 }] },
+      },
+    })
+    // 2000 字符备注按 UTF-16 计 4000 字节，加上封面/自动解析信息必然更大
+    expect(heavy).toBeGreaterThan(base + 4000)
+    // 相同内容重复估算结果稳定（纯函数，无缓存副作用）
+    expect(
+      estimateDecorateEntryBytes({
+        id: 'a',
+        name: 'a',
+        note: 'x'.repeat(2000),
+      }),
+    ).toBe(
+      estimateDecorateEntryBytes({
+        id: 'a',
+        name: 'a',
+        note: 'x'.repeat(2000),
+      }),
+    )
+  })
+
+  it('超出字节预算时先于条数上限淘汰最旧条目', async () => {
+    // 条数上限放宽到 6（5 个模型全部可容纳）：唯一触发淘汰的是字节预算
+    setDecorateCachePolicyForTests({ min: 2, max: 100 })
+    const models = []
+    for (let i = 0; i < 5; i++) {
+      const abs = path.join(root, `bytes-${i}.safetensors`)
+      await fs.writeFile(abs, 'x')
+      // 备注经元数据规范化截断到 2000 字符（估算 4000 字节），
+      // 连同元数据签名每条约 8KB 估算体积
+      setModelMeta(abs, { note: 'x'.repeat(3000) })
+      models.push(makeModel(abs))
+    }
+    // 预算只够容纳一条：装饰完成后必须按字节预算淘汰，而非等条数上限
+    setDecorateCacheBudgetForTests(13 * 1024)
+    await decorateModels(models, undefined, { adaptCacheSize: true })
+
+    expect(getDecorateCacheLimit()).toBe(6)
+    expect(decorateCache.size).toBeLessThanOrEqual(2)
+    expect(decorateCache.size).toBeGreaterThan(0)
+    expect(getDecorateCacheBytesForTests()).toBeLessThanOrEqual(13 * 1024)
+  })
+
+  it('切库 reset 清零字节计数并复位预算', async () => {
+    const abs = path.join(root, 'reset-bytes.safetensors')
+    await fs.writeFile(abs, 'x')
+    setModelMeta(abs, { note: 'x'.repeat(500) })
+    await decorateModels([makeModel(abs)])
+
+    expect(decorateCache.size).toBe(1)
+    expect(getDecorateCacheBytesForTests()).toBeGreaterThan(0)
+
+    resetDecorateCache(root)
+    expect(decorateCache.size).toBe(0)
+    expect(getDecorateCacheBytesForTests()).toBe(0)
   })
 })
 
