@@ -483,3 +483,66 @@ describe('跨库传输预检（F5）', () => {
     expect(typeof res.spaceOk).toBe('boolean')
   })
 })
+
+describe('规划阶段有界并发', () => {
+  it('预检批量判定重叠执行：总耗时显著低于逐条串行', async () => {
+    const files = []
+    for (let i = 0; i < 24; i++) {
+      files.push(await makeSourceModel({ name: `conc-${i}.safetensors` }))
+    }
+    // 每次 stat 注入 10ms 延迟：串行需 240ms；并发 8 路约 30~60ms
+    const originalStat = fs.stat.bind(fs)
+    const statSpy = vi
+      .spyOn(fs, 'stat')
+      .mockImplementation(async (target, options) => {
+        await new Promise((resolve) => setTimeout(resolve, 10))
+        return originalStat(target, options)
+      })
+    try {
+      const started = Date.now()
+      const res = await precheckTransfer({
+        ids: files,
+        targetRoot: rootB,
+        mode: 'copy',
+      })
+      const elapsed = Date.now() - started
+      expect(res.error).toBeUndefined()
+      expect(res.transferable).toBe(24)
+      // 确证延迟注入生效（否则计时断言会平凡通过）
+      expect(statSpy.mock.calls.length).toBeGreaterThanOrEqual(24)
+      // 留足机器抖动余量，但必须明显低于串行的 240ms
+      expect(elapsed).toBeLessThan(180)
+    } finally {
+      statSpy.mockRestore()
+    }
+  })
+
+  it('规划结果按输入顺序归类（库外/缺失/冲突/可传输混合）', async () => {
+    const ok = await makeSourceModel({ name: 'z-ok.safetensors' })
+    const gone = await makeSourceModel({ name: 'a-gone.safetensors' })
+    await fs.rm(gone)
+    const outside = path.join(os.tmpdir(), 'tx-outside-order.safetensors')
+    const conflict = await makeSourceModel({ name: 'm-conflict.safetensors' })
+    await fs.writeFile(path.join(rootB, 'm-conflict.safetensors'), 'existing')
+
+    const res = await transferModelsToLibrary({
+      ids: [ok, gone, outside, conflict],
+      targetRoot: rootB,
+      mode: 'copy',
+    })
+
+    expect(res.transferred).toBe(1)
+    // 失败/跳过明细保持输入顺序（并发判定不得打乱汇报顺序）
+    expect(res.failed).toEqual([
+      { id: gone, error: '模型文件不存在' },
+      { id: outside, error: '模型不在当前库内' },
+    ])
+    expect(res.skipped).toEqual([
+      { id: conflict, reason: '目标库已存在同名文件' },
+    ])
+    // 冲突项不覆盖目标库既有文件
+    expect(
+      await fs.readFile(path.join(rootB, 'm-conflict.safetensors'), 'utf-8'),
+    ).toBe('existing')
+  })
+})

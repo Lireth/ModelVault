@@ -46,7 +46,10 @@ import { errorCode, errorMessage } from '../../shared/error-text'
  * - **维护锁互斥**：整个传输在 'import' 维护锁内执行，防止传输期间切库到
  *   目标库造成 store.json 并发读写。
  * - **预检（F5）**：precheckTransfer 复用同一套前置校验与规划口径，在用户
- *   确认前给出冲突/缺失/空间报告，硬性阻断与传输完全一致。
+ *   确认前给出冲突/缺失/空间报告，硬性阻断与传输完全一致。单条判定
+ *   （归属/stat/目标占用）收敛为 inspectTransferItem 并经有界并发池执行；
+ *   预检与传输各自重新判定（确认间隔内文件系统可能变化——目标文件新增、
+ *   junction 改指向），不复用跨调用的判定结论，避免用过期结果跳过或覆盖。
  */
 
 /**
@@ -113,6 +116,72 @@ async function freeSpaceBytes(dir) {
 const PRECHECK_SPACE_RESERVE_BYTES = 64 * 1024 * 1024
 
 /**
+ * 规划阶段的系统调用并发上限：归属校验（realpath）/stat/占用探测均为纯读，
+ * 有界并发可重叠磁盘等待；结果按输入下标回填，输出顺序与串行实现逐项一致。
+ * 上限取 8——与扫描/监控的目录遍历并发同量级，避免大库批量时瞬时句柄峰值。
+ */
+const TRANSFER_PLAN_CONCURRENCY = 8
+
+/**
+ * 单条模型的可传输性判定（预检与传输规划共用的单一实现，只读）：
+ * 归属校验（库内 junction 指向库外时判越界）→ 源文件 stat → 目标同名占用。
+ * @param {any} id 模型绝对路径
+ * @param {{sourceReal: string, targetRoot: string}} ctx 来源真实根与目标库根
+ * @returns {Promise<{kind: 'outside' | 'missing'} |
+ *   {kind: 'conflict' | 'ok', relKey: string, size: number}>}
+ *   outside 越界；missing 源文件已不存在；conflict 目标已有同名文件；
+ *   ok 可传输（size 为源文件字节数）
+ */
+async function inspectTransferItem(id, { sourceReal, targetRoot }) {
+  // isInRoot 本质是 toRelKey 的布尔包装：提升 relKey 计算一次，
+  // 供归属判定、目标路径与元数据键共用同一值（判定结果与原先一致）
+  const relKey = toRelKey(id)
+  if (
+    typeof id !== 'string' ||
+    !relKey ||
+    !(await isPathRealWithin(id, sourceReal))
+  ) {
+    return { kind: 'outside' }
+  }
+  let size
+  try {
+    const stat = await fs.stat(id)
+    size = stat.size
+  } catch {
+    return { kind: 'missing' }
+  }
+  try {
+    await fs.access(path.join(targetRoot, relKey))
+    return { kind: 'conflict', relKey, size }
+  } catch {
+    return { kind: 'ok', relKey, size }
+  }
+}
+
+/**
+ * 并发判定整批模型：结果按输入下标回填（顺序确定），取消信号在每个任务
+ * 开始前检查——已取消的项不产生结果，与串行实现的 break 语义一致
+ * （已完成项仍参与结果汇总，绝不产生任何写入）。
+ * @param {any[]} ids 模型绝对路径
+ * @param {{sourceReal: string, targetRoot: string}} ctx 判定上下文
+ * @param {AbortSignal|null} [signal] 取消信号
+ * @returns {Promise<Array<{kind: string, relKey?: string, size?: number}|undefined>>}
+ */
+async function inspectTransferItems(ids, ctx, signal = null) {
+  /** @type {Array<{kind: string, relKey?: string, size?: number}|undefined>} */
+  const outcomes = new Array(ids.length)
+  await runWithConcurrency(
+    ids.map((id, index) => ({ id, index })),
+    async ({ id, index }) => {
+      if (signal?.aborted) return
+      outcomes[index] = await inspectTransferItem(id, ctx)
+    },
+    TRANSFER_PLAN_CONCURRENCY,
+  )
+  return outcomes
+}
+
+/**
  * 跨库传输预检（F5）：只读规划，不改动任何文件——在用户确认前把「会不会
  * 被跳过/会不会失败/空间够不够」讲清楚。与传输主链路的规划阶段同口径：
  * - conflicts：目标库已存在同相对路径文件（传输时会被跳过，不覆盖）；
@@ -140,29 +209,30 @@ export async function precheckTransfer({ ids, targetRoot, mode } = {}) {
   /** @type {Array<{id: string}>} */
   const outside = []
   let totalBytes = 0
-  for (const id of list) {
-    const relKey = toRelKey(id)
-    if (
-      typeof id !== 'string' ||
-      !relKey ||
-      !(await isPathRealWithin(id, sourceReal))
-    ) {
+  // 有界并发判定（顺序仍按输入回填）：批量较大时重叠 realpath/stat/access 等待
+  const outcomes = await inspectTransferItems(list, {
+    sourceReal,
+    targetRoot: /** @type {string} */ (targetRoot),
+  })
+  for (let i = 0; i < list.length; i++) {
+    const outcome = outcomes[i]
+    if (!outcome) continue
+    const id = list[i]
+    if (outcome.kind === 'outside') {
       outside.push({ id: String(id) })
       continue
     }
-    let stat
-    try {
-      stat = await fs.stat(id)
-    } catch {
+    if (outcome.kind === 'missing') {
       missing.push({ id })
       continue
     }
-    totalBytes += stat.size
-    try {
-      await fs.access(path.join(/** @type {string} */ (targetRoot), relKey))
-      conflicts.push({ id, relKey })
-    } catch {
-      /* 目标不存在：可传输 */
+    // 冲突项同样计入待复制字节（与旧实现口径一致：stat 成功即累加）
+    totalBytes += /** @type {number} */ (outcome.size)
+    if (outcome.kind === 'conflict') {
+      conflicts.push({
+        id,
+        relKey: /** @type {string} */ (outcome.relKey),
+      })
     }
   }
   // move 同盘为 rename（瞬时且不额外占空间），只有跨盘 move 才等同复制
@@ -375,43 +445,40 @@ export async function transferModelsToLibrary({
         canceled: aborted(),
       })
     }
-    for (const id of ids) {
-      if (aborted()) break
-      // isInRoot 本质是 toRelKey 的布尔包装：提升 relKey 计算一次，
-      // 供归属判定、目标路径与元数据键共用同一值（判定结果与原先一致）
-      const relKey = toRelKey(id)
-      if (
-        typeof id !== 'string' ||
-        !relKey ||
-        !(await isPathRealWithin(id, sourceReal))
-      ) {
+    // 有界并发判定（顺序按输入回填）：realpath/stat/access 重叠执行，
+    // 批量迁移的规划等待从「模型数 × 单次 IO」降到「并发窗口数 × 单次 IO」
+    const outcomes = await inspectTransferItems(
+      /** @type {any[]} */ (ids),
+      { sourceReal, targetRoot },
+      signal || null,
+    )
+    for (let i = 0; i < ids.length; i++) {
+      // 下标在数组范围内，元素必然存在（cast 仅收窄类型）
+      const id = /** @type {string} */ (ids[i])
+      const outcome = outcomes[i]
+      // 已取消的项不产生结果（与旧串行 break 语义一致：不写任何文件）
+      if (!outcome) continue
+      if (outcome.kind === 'outside') {
         failed.push({ id: String(id), error: '模型不在当前库内' })
         continue
       }
-      const meta = /** @type {Record<string, any>|null} */ (getModelMeta(id))
-      const targetPath = path.join(targetRoot, relKey)
-      let plannedSize
-      try {
-        const stat = await fs.stat(id)
-        totalBytes += stat.size
-        plannedSize = stat.size
-      } catch {
+      if (outcome.kind === 'missing') {
         failed.push({ id, error: '模型文件不存在' })
         continue
       }
-      try {
-        await fs.access(targetPath)
+      // 冲突与可传输项都计入待复制字节（进度总量口径与旧实现一致）
+      totalBytes += /** @type {number} */ (outcome.size)
+      if (outcome.kind === 'conflict') {
         skipped.push({ id, reason: '目标库已存在同名文件' })
         continue
-      } catch {
-        /* 目标不存在，可传输 */
       }
+      const relKey = /** @type {string} */ (outcome.relKey)
       planned.push({
         id,
-        meta,
-        targetPath,
+        meta: /** @type {Record<string, any>|null} */ (getModelMeta(id)),
+        targetPath: path.join(targetRoot, relKey),
         relKey,
-        size: plannedSize,
+        size: /** @type {number} */ (outcome.size),
       })
     }
     reportProgress(true)
