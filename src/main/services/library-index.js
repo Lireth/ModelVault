@@ -26,6 +26,15 @@ import { errorCode, errorMessage } from '../../shared/error-text'
  * - 内容未变化时按 SHA256 指纹跳过重复写盘（扫描耗时/时间戳不参与指纹）；
  * - 大库模型数组交给 JSON 序列化 worker，避免主进程长时间 JSON.stringify；
  * - 局部扫描索引更新先合并入队，短窗口内多次变更只读改写一次索引。
+ *
+ * O9 局部更新改为追加式增量日志（index-journal）：
+ * - 局部扫描/删除只把「本次变更的模型 + 被移除的 id」写成一个小的
+ *   delta 文件，写盘量正比于变更条目，不再读整份索引、不再整库重写；
+ * - 读取时按文件名顺序回放 delta（快照内 journalThrough 之后的批次），
+ *   逻辑视图与旧「读整份 → 过滤合并 → 整份写回」完全等价；
+ * - delta 累计到条目/文件数阈值、退出收尾或全量扫描时合并为完整快照并
+ *   清空日志（等价于 LSM 的 compaction）。索引是展示缓存，合并前的崩溃
+ *   最多丢失最近若干次局部更新，由下次扫描重建。
  */
 
 export const INDEX_VERSION = 1
@@ -35,10 +44,18 @@ const MAX_INDEX_BYTES = 64 * 1024 * 1024
 const MAX_INDEX_MODELS = 200000
 /** 超过该模型数时把 JSON.stringify 移入 worker（大库主线程降载） */
 const INDEX_WORKER_THRESHOLD = 2000
-/** 局部索引更新合并窗口（ms）：窗口内多次局部扫描只读改写一次 */
+/** 局部索引更新合并窗口（ms）：窗口内多次局部扫描只写一份 delta */
 const INDEX_UPDATE_DEBOUNCE_MS = 800
 /** 合并最长等待（ms）：持续变更时也保证索引在有限时间内追上 */
 const INDEX_UPDATE_MAX_WAIT_MS = 3000
+/** 增量日志目录名（位于 .modelvault 下） */
+const INDEX_JOURNAL_DIR = 'index-journal'
+/** 增量日志合并阈值（条目数）：累计变更达到该值即合并为完整快照 */
+const INDEX_JOURNAL_COMPACT_ENTRIES = 200
+/** 增量日志文件数阈值：超过即合并（防止大量小更新产生过多文件） */
+const INDEX_JOURNAL_COMPACT_FILES = 8
+/** 增量状态缓存上限（按库根计，超出淘汰最久未用） */
+const INDEX_STATE_CACHE_MAX = 4
 
 /** 每库最近一次成功写入的内容指纹与文件大小（键为根目录小写） */
 const lastWrittenHash = new Map()
@@ -98,11 +115,20 @@ function flushQueuedIndexUpdates() {
 
 /**
  * 等待索引写链上已排队的全部任务（含合并窗口内尚未触发的更新）落定。
+ * 退出/切库收尾时顺带把仍有增量日志的库合并为完整快照：index.json 自洽，
+ * 下次启动无需回放（合并失败不影响正确性，日志仍在，读取侧照常回放）。
  * 链尾 promise 永不拒绝：单个任务的失败已被各写入口捕获并记日志。
  * @returns {Promise<void>}
  */
 export function flushIndexWrites() {
   flushQueuedIndexUpdates()
+  // 待队列中的更新全部执行完后再合并：任务排在串行链尾部，读到的是更新后的
+  // 日志计量；逐个把仍有增量日志的库合并为完整快照
+  void serializeIndexTask(async () => {
+    for (const state of [...indexStates.values()]) {
+      if (state.journalFiles > 0) await compactIndex(state.root)
+    }
+  })
   return indexChain
 }
 
@@ -135,6 +161,270 @@ function isUsableModel(record) {
   )
 }
 
+/* ---------------- O9 增量日志（次要索引） ---------------- */
+
+/** 增量日志目录（与索引文件同库，随库移动/删除）
+ * @param {string} root 模型库根目录
+ * @returns {string} 日志目录绝对路径
+ */
+function getIndexJournalDir(root) {
+  return path.join(root, DATA_DIR, INDEX_JOURNAL_DIR)
+}
+
+/**
+ * 每库增量状态（键为根目录小写）：
+ * - ids：id（小写）→ 库内相对目录的轻量映射，用于按 affectedDirs 判定移除，
+ *   避免每次局部更新都解析整份索引（只存 id 与短相对路径，不持有完整记录）；
+ * - fileSig：建立该状态时的 index.json 签名（外部改写即重建）；
+ * - journalThrough：已并入快照的最大 delta 文件名（读取时跳过更早批次）；
+ * - journalFiles/journalEntries：日志计量，达到阈值即合并。
+ * @typedef {{
+ *   root: string,
+ *   fileSig: {mtimeMs: number, size: number},
+ *   ids: Map<string, string>,
+ *   journalThrough: string,
+ *   journalFiles: number,
+ *   journalEntries: number
+ * }} IndexState
+ */
+
+/** @type {Map<string, IndexState>} */
+const indexStates = new Map()
+
+/** 库根缓存键（Windows 大小写不敏感）
+ * @param {string} root 模型库根目录
+ * @returns {string} 缓存键
+ */
+function indexStateKey(root) {
+  return String(root).toLowerCase()
+}
+
+/** 取库根状态（命中时刷新 LRU 位置）
+ * @param {string} root 模型库根目录
+ * @returns {IndexState|null} 状态；未建立时为 null
+ */
+function getIndexState(root) {
+  const key = indexStateKey(root)
+  const state = indexStates.get(key)
+  if (!state) return null
+  indexStates.delete(key)
+  indexStates.set(key, state)
+  return state
+}
+
+/** 写库根状态（超出上限淘汰最久未用；空值表示删除）
+ * @param {string} root 模型库根目录
+ * @param {IndexState|null} state 新状态；null 表示清除
+ */
+function setIndexState(root, state) {
+  const key = indexStateKey(root)
+  indexStates.delete(key)
+  if (!state) return
+  indexStates.set(key, state)
+  while (indexStates.size > INDEX_STATE_CACHE_MAX) {
+    indexStates.delete(indexStates.keys().next().value)
+  }
+}
+
+/** delta 文件名单调时钟：同一毫秒内多次追加也能保持字典序=写入序 */
+let lastDeltaStamp = 0
+
+/**
+ * 生成下一个 delta 文件名（字典序即写入顺序）：
+ * 13 位毫秒时间戳 + 6 位进程内序号。
+ * @returns {string}
+ */
+function nextDeltaName() {
+  lastDeltaStamp = Math.max(Date.now(), lastDeltaStamp + 1)
+  return `delta-${String(lastDeltaStamp).padStart(16, '0')}.json`
+}
+
+/** index.json 的 stat 签名（不存在/不是文件时为 null）
+ * @param {string} root 模型库根目录
+ * @returns {Promise<{mtimeMs: number, size: number}|null>}
+ */
+async function indexFileSig(root) {
+  try {
+    const stat = await fs.stat(getIndexFilePath(root))
+    if (!stat.isFile()) return null
+    return { mtimeMs: stat.mtimeMs, size: stat.size }
+  } catch {
+    return null
+  }
+}
+
+/** 两个文件签名是否一致（外部改写检测）
+ * @param {{mtimeMs: number, size: number}|null} a 签名 A
+ * @param {{mtimeMs: number, size: number}|null} b 签名 B
+ * @returns {boolean} 一致时为 true
+ */
+function sameFileSig(a, b) {
+  return Boolean(a && b && a.mtimeMs === b.mtimeMs && a.size === b.size)
+}
+
+/**
+ * 读增量日志目录：返回全部文件名（排序）与可回放批次内容。
+ * 单个损坏批次只记日志并跳过——索引是展示缓存，不能因一个坏文件整体不可用。
+ * @param {string} root 模型库根目录
+ * @param {string} journalThrough 快照已并入的最大 delta 文件名（更早批次跳过）
+ * @returns {Promise<{names: string[], applied: string[],
+ *   deltas: Array<{upserts?: any[], remove?: any[]}>}>}
+ */
+async function readIndexJournal(root, journalThrough) {
+  const dir = getIndexJournalDir(root)
+  let names
+  try {
+    names = (await fs.readdir(dir))
+      .filter((name) => name.startsWith('delta-') && name.endsWith('.json'))
+      .sort()
+  } catch (err) {
+    if (errorCode(err) !== 'ENOENT') {
+      logger.warn(`索引增量日志枚举失败（忽略）: ${errorMessage(err)}`)
+    }
+    return { names: [], applied: [], deltas: [] }
+  }
+  const deltas = []
+  const applied = []
+  for (const name of names) {
+    if (name <= journalThrough) continue
+    const file = path.join(dir, name)
+    try {
+      const stat = await fs.stat(file)
+      if (stat.size > MAX_INDEX_BYTES) {
+        logger.warn(`索引增量日志过大，已跳过: ${name}`)
+        continue
+      }
+      const parsed = await parseJsonOffThread(await fs.readFile(file, 'utf-8'))
+      if (
+        parsed &&
+        (Array.isArray(parsed.upserts) || Array.isArray(parsed.remove))
+      ) {
+        deltas.push(parsed)
+        applied.push(name)
+      } else {
+        logger.warn(`索引增量日志结构异常，已跳过: ${name}`)
+      }
+    } catch (err) {
+      logger.warn(`索引增量日志读取失败（跳过）: ${name}: ${errorMessage(err)}`)
+    }
+  }
+  return { names, applied, deltas }
+}
+
+/**
+ * 把增量批次回放到快照模型数组（与旧「过滤合并 + upsert 追加」顺序等价）：
+ * - remove 按 id 小写匹配删除；
+ * - upsert 先删同 id 旧记录再追加到尾部（旧实现的 concat 语义）；
+ * - 坏记录剔除，最终条数受 MAX_INDEX_MODELS 限制。
+ * @param {any[]} baseModels 快照中的模型数组
+ * @param {Array<{upserts?: any[], remove?: any[]}>} deltas 按写入顺序排列的批次
+ * @returns {any[]} 回放后的模型数组
+ */
+function applyIndexDeltas(baseModels, deltas) {
+  if (deltas.length === 0) return baseModels
+  const byId = new Map()
+  for (const model of baseModels)
+    byId.set(String(model.id).toLowerCase(), model)
+  for (const delta of deltas) {
+    for (const id of Array.isArray(delta.remove) ? delta.remove : []) {
+      byId.delete(String(id).toLowerCase())
+    }
+    for (const model of Array.isArray(delta.upserts) ? delta.upserts : []) {
+      if (!isUsableModel(model)) continue
+      const key = String(model.id).toLowerCase()
+      byId.delete(key)
+      byId.set(key, model)
+    }
+  }
+  return [...byId.values()].slice(0, MAX_INDEX_MODELS)
+}
+
+/**
+ * 由模型数组建立增量状态（全量写入/读取后播种）：
+ * 只保存 id → 相对目录的轻量映射，不额外持有完整记录。
+ * @param {string} root 模型库根目录
+ * @param {any[]} models 当前逻辑全量模型
+ * @param {{fileSig: {mtimeMs: number, size: number}, journalThrough: string,
+ *   journalFiles: number}} meta 状态元信息
+ * @returns {IndexState}
+ */
+function buildIndexState(root, models, meta) {
+  const ids = new Map()
+  for (const model of models) {
+    if (!model || typeof model.id !== 'string' || !model.id) continue
+    ids.set(
+      model.id.toLowerCase(),
+      typeof model.relDir === 'string'
+        ? model.relDir
+        : relDirFromId(root, model.id),
+    )
+  }
+  return {
+    root,
+    fileSig: meta.fileSig,
+    ids,
+    journalThrough: meta.journalThrough,
+    journalFiles: meta.journalFiles,
+    journalEntries: 0,
+  }
+}
+
+/** 日志目录内最大的 delta 文件名（目录不存在时为空串）
+ * @param {string} root 模型库根目录
+ * @returns {Promise<string>}
+ */
+async function maxIndexJournalName(root) {
+  try {
+    const names = (await fs.readdir(getIndexJournalDir(root)))
+      .filter((name) => name.startsWith('delta-') && name.endsWith('.json'))
+      .sort()
+    return names.length > 0 ? (names[names.length - 1] ?? '') : ''
+  } catch {
+    return ''
+  }
+}
+
+/** 清空增量日志目录（快照已包含全部变更后调用，失败只记日志）
+ * @param {string} root 模型库根目录
+ * @returns {Promise<void>}
+ */
+async function removeIndexJournal(root) {
+  try {
+    await fs.rm(getIndexJournalDir(root), { recursive: true, force: true })
+  } catch (err) {
+    logger.warn(`索引增量日志清理失败（下次合并重试）: ${errorMessage(err)}`)
+  }
+}
+
+/**
+ * 追加一批增量日志：写盘量正比于本次变更条目（upserts + remove），
+ * 不再读取/重写整份索引。
+ * @param {string} root 模型库根目录
+ * @param {{upserts: any[], remove: string[]}} delta 变更批次
+ * @returns {Promise<string|null>} 写入的文件名；失败返回 null
+ */
+async function appendIndexDelta(root, delta) {
+  const dir = getIndexJournalDir(root)
+  try {
+    await fs.mkdir(dir)
+  } catch (err) {
+    if (errorCode(err) !== 'EEXIST') {
+      logger.warn(`索引增量日志目录不可用（跳过写入）: ${errorMessage(err)}`)
+      return null
+    }
+  }
+  const name = nextDeltaName()
+  try {
+    await atomicWriteFile(path.join(dir, name), JSON.stringify(delta), {
+      createDirs: false,
+    })
+    return name
+  } catch (err) {
+    logger.warn(`索引增量日志写入失败（忽略）: ${errorMessage(err)}`)
+    return null
+  }
+}
+
 /**
  * 读取某模型库的本地索引。
  * @param {string} root 模型库根目录
@@ -161,17 +451,41 @@ export async function readLibraryIndex(root) {
       return null
     }
     if (!Array.isArray(parsed.models)) return null
-    const models = parsed.models
+    const baseModels = parsed.models
       .filter(isUsableModel)
       .slice(0, MAX_INDEX_MODELS)
-    return {
-      models,
-      savedAt: Number.isFinite(parsed.savedAt) ? parsed.savedAt : 0,
-      durationMs: Number.isFinite(parsed.durationMs) ? parsed.durationMs : 0,
-    }
+    // O9：快照 + 增量日志回放得出逻辑全量（快照内 journalThrough 之前的批次
+    // 已并入，跳过；日志目录缺失/单个批次损坏只降级，不影响快照可用性）
+    const journalThrough =
+      typeof parsed.journalThrough === 'string' ? parsed.journalThrough : ''
+    const journal = await readIndexJournal(root, journalThrough)
+    const models = applyIndexDeltas(baseModels, journal.deltas)
+    const savedAt = Number.isFinite(parsed.savedAt) ? parsed.savedAt : 0
+    const durationMs = Number.isFinite(parsed.durationMs)
+      ? parsed.durationMs
+      : 0
+    // 播种增量状态：后续局部更新用它判定 affectedDirs 移除，免去整份索引读取。
+    // journalThrough 取「快照值」与「本次实际回放的最后一个批次」较大者——
+    // 只推进到成功解码的批次，读取瞬时失败的批次下次仍会重试
+    const appliedThrough =
+      journal.applied.length > 0
+        ? /** @type {string} */ (journal.applied[journal.applied.length - 1])
+        : journalThrough
+    setIndexState(
+      root,
+      buildIndexState(root, models, {
+        fileSig: { mtimeMs: stat.mtimeMs, size: stat.size },
+        journalThrough:
+          appliedThrough > journalThrough ? appliedThrough : journalThrough,
+        journalFiles: journal.names.length,
+      }),
+    )
+    return { models, savedAt, durationMs }
   } catch (err) {
     if (errorCode(err) !== 'ENOENT')
       logger.warn(`本地索引读取失败（忽略）: ${errorMessage(err)}`)
+    // 读取失败：丢弃该根缓存状态，避免用陈旧 id 映射做增量移除判定
+    setIndexState(root, null)
     return null
   }
 }
@@ -197,7 +511,14 @@ export async function writeLibraryIndex(root, payload) {
     Number.isFinite(payload.durationMs)
       ? payload.durationMs
       : 0
-  return serializeIndexTask(() => writeIndexBody(root, models, durationMs))
+  return serializeIndexTask(async () => {
+    // O9：全量快照覆盖此前的全部增量批次——把目录内最大 delta 名记为
+    // journalThrough（即使随后清理日志失败，旧批次也不会被重复回放）
+    const journalThrough = await maxIndexJournalName(root)
+    const ok = await writeIndexBody(root, models, durationMs, journalThrough)
+    if (ok) await removeIndexJournal(root)
+    return ok
+  })
 }
 
 /**
@@ -237,14 +558,16 @@ async function serializeIndexModels(root, models) {
 
 /**
  * 索引体统一写入（大小上限 + 内容指纹去重 + 原子写；失败只记日志）。
- * 文件格式保持 {version, root, savedAt, durationMs, models}；为复用模型数组
- * 序列化结果，前后缀在外部拼接，避免二次 stringify。
+ * 文件格式保持 {version, root, savedAt, durationMs, models}，并记录
+ * journalThrough（该快照已并入的最大增量批次名）；为复用模型数组序列化
+ * 结果，前后缀在外部拼接，避免二次 stringify。
  * @param {string} root 模型库根目录
  * @param {object[]} models 模型数组
  * @param {number} durationMs 扫描耗时
+ * @param {string} [journalThrough] 本快照已包含的最大 delta 文件名
  * @returns {Promise<boolean>} 是否写入/确认已是最新
  */
-async function writeIndexBody(root, models, durationMs) {
+async function writeIndexBody(root, models, durationMs, journalThrough = '') {
   try {
     const serialized = await serializeIndexModels(root, models)
     if (serialized.bytes > MAX_INDEX_BYTES - 512) {
@@ -257,7 +580,13 @@ async function writeIndexBody(root, models, durationMs) {
       // 文件被外部删除/截断则重写（同尺寸内容篡改仍由读取侧校验兜底）
       try {
         const stat = await fs.stat(getIndexFilePath(root))
-        if (stat.isFile() && stat.size === lastWrittenSize.get(key)) return true
+        if (stat.isFile() && stat.size === lastWrittenSize.get(key)) {
+          seedIndexStateAfterWrite(root, models, journalThrough, {
+            mtimeMs: stat.mtimeMs,
+            size: stat.size,
+          })
+          return true
+        }
       } catch {
         /* 文件不存在：继续写 */
       }
@@ -265,7 +594,8 @@ async function writeIndexBody(root, models, durationMs) {
     const savedAt = Date.now()
     const prefix =
       `{"version":${INDEX_VERSION},"root":${JSON.stringify(root)},` +
-      `"savedAt":${savedAt},"durationMs":${durationMs},"models":`
+      `"savedAt":${savedAt},"durationMs":${durationMs},` +
+      `"journalThrough":${JSON.stringify(journalThrough)},"models":`
     const bytes = Buffer.byteLength(prefix, 'utf-8') + serialized.bytes + 1
     if (bytes > MAX_INDEX_BYTES) {
       logger.warn('本地索引超过大小上限，跳过写入（不影响扫描）')
@@ -288,6 +618,17 @@ async function writeIndexBody(root, models, durationMs) {
     await atomicWriteFile(getIndexFilePath(root), text, { createDirs: false })
     lastWrittenHash.set(key, serialized.hash)
     lastWrittenSize.set(key, bytes)
+    // 写入成功后按新文件签名播种增量状态：紧随其后的局部更新可直接用
+    // id 映射判定移除，无需再读一遍整份索引
+    try {
+      const stat = await fs.stat(getIndexFilePath(root))
+      seedIndexStateAfterWrite(root, models, journalThrough, {
+        mtimeMs: stat.mtimeMs,
+        size: stat.size,
+      })
+    } catch {
+      setIndexState(root, null)
+    }
     return true
   } catch (err) {
     logger.warn(`本地索引写入失败（不影响扫描）: ${errorMessage(err)}`)
@@ -296,8 +637,26 @@ async function writeIndexBody(root, models, durationMs) {
 }
 
 /**
- * 局部索引写入合并入队（OPT-03）：短窗口内多个局部扫描/变更只读改写一次
- * index.json，降低大库频繁局部扫描的整索引读放大与写放大。
+ * 完整快照落盘后播种增量状态（日志计量归零：调用方随即将清空日志目录）。
+ * @param {string} root 模型库根目录
+ * @param {object[]} models 快照内模型
+ * @param {string} journalThrough 快照已包含的最大 delta 名
+ * @param {{mtimeMs: number, size: number}} fileSig 新文件签名
+ */
+function seedIndexStateAfterWrite(root, models, journalThrough, fileSig) {
+  setIndexState(
+    root,
+    buildIndexState(root, models, {
+      fileSig,
+      journalThrough,
+      journalFiles: 0,
+    }),
+  )
+}
+
+/**
+ * 局部索引写入合并入队（OPT-03/O9）：短窗口内多个局部扫描/变更只写一份
+ * 增量日志（不再读改写整份 index.json），降低大库频繁局部变更的读写放大。
  * 语义与 updateLibraryIndex 一致（最后一次 upsert 覆盖同 id，remove 优先）。
  * @param {string} root 模型库根目录
  * @param {{upsertModels?: object[], removeIds?: string[],
@@ -390,6 +749,8 @@ export function setIndexWorkerThresholdForTests(count) {
 export function resetIndexWriteStateForTests() {
   lastWrittenHash.clear()
   lastWrittenSize.clear()
+  indexStates.clear()
+  lastDeltaStamp = 0
   for (const entry of pendingIndexUpdates.values()) {
     if (entry.timer) clearTimeout(entry.timer)
   }
@@ -404,9 +765,60 @@ export function getQueuedIndexUpdateCountForTests() {
 }
 
 /**
- * 增量维护本地索引（O8）：局部扫描/删除后把变化即时并入 index.json，
- * 避免切库秒开时回放已删除模型或缺少新增模型。
- * 仅基于已存在的有效索引做读改写——索引缺失/损坏时不凭空创建
+ * 取某根的增量状态：命中且索引文件未被外部改写时直接复用；
+ * 否则完整读取一次（顺带回放日志并播种状态）。索引缺失/损坏返回 null。
+ * @param {string} root 模型库根目录
+ * @returns {Promise<IndexState|null>}
+ */
+async function ensureIndexState(root) {
+  const sig = await indexFileSig(root)
+  if (!sig) {
+    setIndexState(root, null)
+    return null
+  }
+  const cached = getIndexState(root)
+  if (cached && sameFileSig(cached.fileSig, sig)) return cached
+  const snapshot = await readLibraryIndex(root)
+  if (!snapshot) {
+    setIndexState(root, null)
+    return null
+  }
+  // readLibraryIndex 成功时已播种状态；此处防御性兜底（例如状态被并发淘汰）
+  return getIndexState(root)
+}
+
+/**
+ * 把增量日志合并为完整快照并清空日志（compaction）：
+ * 读取「快照 + 日志」的逻辑全量 → 整份写入 → 删除日志目录。
+ * 合并后索引文件与逻辑视图一致，下次启动无需回放。
+ * @param {string} root 模型库根目录
+ * @returns {Promise<boolean>} 是否完成合并（失败保留日志，读取侧仍可回放）
+ */
+async function compactIndex(root) {
+  try {
+    // 合并前先取「已并入快照」的批次名：日志回放只处理其后的批次
+    const through = getIndexState(root)?.journalThrough || ''
+    const snapshot = await readLibraryIndex(root)
+    if (!snapshot) return false
+    const ok = await writeIndexBody(
+      root,
+      snapshot.models,
+      snapshot.durationMs,
+      through,
+    )
+    if (ok) await removeIndexJournal(root)
+    return ok
+  } catch (err) {
+    logger.warn(`本地索引增量日志合并失败（保留待下次）: ${errorMessage(err)}`)
+    return false
+  }
+}
+
+/**
+ * 增量维护本地索引（O8/O9）：局部扫描/删除后把变化追加为一条增量日志，
+ * 写盘量正比于本次变更条目，不再读整份索引、不再整库重写。
+ * 日志累计到阈值或退出收尾时合并为完整快照（compactIndex）。
+ * 仅基于已存在的有效索引做增量——索引缺失/损坏时不凭空创建
  * （局部数据不足以构成完整库快照，交由下一次全量扫描重建）。
  * @param {string} root 模型库根目录
  * @param {{upsertModels?: object[], removeIds?: string[],
@@ -422,8 +834,8 @@ export async function updateLibraryIndex(root, payload = {}) {
   if (!root || typeof root !== 'string') return false
   return serializeIndexTask(async () => {
     try {
-      const existing = await readLibraryIndex(root)
-      if (!existing) return false
+      const state = await ensureIndexState(root)
+      if (!state) return false
       const removeSet = new Set(
         (Array.isArray(payload.removeIds) ? payload.removeIds : [])
           .map((id) => String(id).toLowerCase())
@@ -442,23 +854,53 @@ export async function updateLibraryIndex(root, payload = {}) {
       const excludeDirs = Array.isArray(payload.excludeDirs)
         ? payload.excludeDirs
         : null
-      const existingModels = /** @type {any[]} */ (existing.models)
-      const kept = existingModels.filter((m) => {
-        const idLower = String(m.id).toLowerCase()
-        if (removeSet.has(idLower) || upsertIds.has(idLower)) return false
-        if (!affectedDirs) return true
-        const relDir =
-          typeof m.relDir === 'string' ? m.relDir : relDirFromId(root, m.id)
-        // B5：读取失败的子树排除在移除范围外——本次未能扫描不等于已删除
-        if (excludeDirs && isRelDirInScope(relDir, excludeDirs)) return true
-        return !isRelDirInScope(relDir, affectedDirs)
-      })
-      const models = kept.concat(upserts)
-      if (models.length > MAX_INDEX_MODELS) {
-        logger.warn(`本地索引增量更新超限（${models.length}），跳过写入`)
+      // 移除集合 = 显式 removeIds（仅索引内存在的，写入不存在的 id 无意义）
+      // + 受影响子树内本次未出现在 upserts 的旧记录（excludeDirs 保护失败子树）。
+      // 旧实现在整份模型数组上做同一判定，这里靠 id→relDir 轻量映射完成
+      const remove = []
+      for (const [idLower, relDir] of state.ids) {
+        if (upsertIds.has(idLower)) continue
+        if (removeSet.has(idLower)) {
+          remove.push(idLower)
+          continue
+        }
+        if (!affectedDirs) continue
+        if (excludeDirs && isRelDirInScope(relDir, excludeDirs)) continue
+        if (isRelDirInScope(relDir, affectedDirs)) remove.push(idLower)
+      }
+      if (remove.length === 0 && upserts.length === 0) return true
+      // 结果条数按「现有 - 移除 + 全新 id」估算（同 id 的 upsert 是替换，不增长）
+      let added = 0
+      for (const model of upserts) {
+        if (!state.ids.has(String(model.id).toLowerCase())) added += 1
+      }
+      if (state.ids.size - remove.length + added > MAX_INDEX_MODELS) {
+        logger.warn('本地索引增量更新超限，跳过写入')
         return false
       }
-      return await writeIndexBody(root, models, existing.durationMs)
+      const name = await appendIndexDelta(root, { upserts, remove })
+      if (!name) return false
+      // 状态推进：日志计量与 id 映射（与回放语义一致——upsert 覆盖同 id）
+      for (const idLower of remove) state.ids.delete(idLower)
+      for (const model of upserts) {
+        state.ids.set(
+          String(model.id).toLowerCase(),
+          typeof model.relDir === 'string'
+            ? model.relDir
+            : relDirFromId(root, model.id),
+        )
+      }
+      state.journalFiles += 1
+      state.journalEntries += upserts.length + remove.length
+      if (name > state.journalThrough) state.journalThrough = name
+      // 达到阈值即合并为完整快照（LSM compaction），把读放大摊到偶发动作
+      if (
+        state.journalFiles >= INDEX_JOURNAL_COMPACT_FILES ||
+        state.journalEntries >= INDEX_JOURNAL_COMPACT_ENTRIES
+      ) {
+        await compactIndex(root)
+      }
+      return true
     } catch (err) {
       logger.warn(`本地索引增量更新失败（忽略）: ${errorMessage(err)}`)
       return false
