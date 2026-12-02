@@ -6,6 +6,7 @@ import StatsDuplicates from './stats/StatsDuplicates.vue'
 import StatsExtBreakdown from './stats/StatsExtBreakdown.vue'
 import StatsOverview from './stats/StatsOverview.vue'
 import StatsRatingBreakdown from './stats/StatsRatingBreakdown.vue'
+import StatsTags from './stats/StatsTags.vue'
 import StatsTopSize from './stats/StatsTopSize.vue'
 import StatsTypeBreakdown from './stats/StatsTypeBreakdown.vue'
 import {
@@ -36,6 +37,7 @@ import { normalizeBaseModel } from '../../../shared/model-categories'
  * OPT-02：总览/分类/格式/基底/TOP5 五组统计合并为单趟 O(n) 聚合
  * （stats 计算一趟遍历同时产出全部 Map 与 TOP5 插入排序结果），
  * extRows/baseRows/topSize 仅做零遍历的展示变换，避免大库多次全量扫描。
+ * F6：标签价值聚合（byTag）并入同一趟遍历，标签云只做排序与截取。
  */
 
 /**
@@ -60,6 +62,8 @@ const stats = computed(() => {
   const byType = new Map()
   const byExt = new Map()
   const byFamily = new Map()
+  // F6 标签价值聚合：标签 -> { count, ratingSum, rated, favorites }
+  const byTag = new Map()
   const top5 = []
   let totalBytes = 0
   let familyTotal = 0
@@ -118,8 +122,11 @@ const stats = computed(() => {
     if (m.alias) withAlias += 1
     if (hasAnyParams(m)) withParams += 1
     if (m.hasManualCover) withCover += 1
-    if (effectiveFavorite(m)) favorites += 1
-    if (effectiveRating(m) > 0) rated += 1
+    // 评分/收藏各取一次（原实现分散调用两次，聚合标签时复用同一结果）
+    const rating = effectiveRating(m)
+    const favorite = effectiveFavorite(m)
+    if (favorite) favorites += 1
+    if (rating > 0) rated += 1
     if (m.suspect) suspect += 1
     if (effectiveNsfw(m)) nsfwCount += 1
     // 近 30 天有文件变动的模型（mtimeMs 为文件修改时间）
@@ -132,9 +139,24 @@ const stats = computed(() => {
     } else {
       neverOpened += 1
     }
-    const rating = effectiveRating(m)
     if (rating >= 1 && rating <= 5) ratingBuckets[rating] += 1
     else unrated += 1
+    // F6：标签使用量/评分均值/收藏数同趟聚合（标签云零二次全库扫描）
+    for (const tag of m.tags || []) {
+      const agg = byTag.get(tag) || {
+        count: 0,
+        ratingSum: 0,
+        rated: 0,
+        favorites: 0,
+      }
+      agg.count += 1
+      if (rating > 0) {
+        agg.ratingSum += rating
+        agg.rated += 1
+      }
+      if (favorite) agg.favorites += 1
+      byTag.set(tag, agg)
+    }
   }
   return {
     total: models.length,
@@ -142,6 +164,7 @@ const stats = computed(() => {
     byType,
     byExt,
     byFamily,
+    byTag,
     familyTotal,
     top5,
     withNote,
@@ -291,8 +314,37 @@ const baseRows = computed(() => {
   }
 })
 
-/** 重复占用统计（FEAT-1）：组数 / 冗余副本数 / 可释放空间占比。
- * OPT-03：统计页保持全库口径（含隐藏的 NSFW 模型），与总览/NSFW 统计一致 */
+/** 标签云展示上限：超出改为提示（完整标签池由筛选下拉检索覆盖） */
+const TAG_CLOUD_LIMIT = 16
+
+/**
+ * 标签价值行（F6）：由 stats 单趟聚合结果排序截取——使用量降序、同量按中文序；
+ * weight 为相对最高频标签的占比（组件据此分档字号）；active 反映当前标签筛选。
+ */
+const tagCloud = computed(() => {
+  const agg = stats.value.byTag
+  if (agg.size === 0) return null
+  const list = [...agg.entries()]
+  list.sort((a, b) => b[1].count - a[1].count || a[0].localeCompare(b[0]))
+  const first = list[0]
+  const max = first ? first[1].count : 0
+  return {
+    total: list.length,
+    rows: list.slice(0, TAG_CLOUD_LIMIT).map(([tag, s]) => ({
+      tag,
+      count: s.count,
+      avgRating: s.rated ? Math.round((s.ratingSum / s.rated) * 10) / 10 : 0,
+      favorites: s.favorites,
+      weight: max ? s.count / max : 0,
+      active: state.tagFilters.includes(tag),
+    })),
+  }
+})
+
+/**
+ * 重复占用统计（FEAT-1）：组数 / 冗余副本数 / 可释放空间占比。
+ * OPT-03：统计页保持全库口径（含隐藏的 NSFW 模型），与总览/NSFW 统计一致
+ */
 const dupStats = computed(() => {
   const groups = allDuplicateGroups.value
   if (groups.length === 0) return null
@@ -330,6 +382,9 @@ const dupStats = computed(() => {
 
     <!-- 基底模型分布（F-3，数据源 F-2）：清理「基底不匹配」模型时的全局视角 -->
     <StatsBaseBreakdown v-if="baseRows.total" :data="baseRows" />
+
+    <!-- 标签价值云（F6）：使用量分档字号，点击直接套用/取消该标签筛选 -->
+    <StatsTags v-if="tagCloud" :rows="tagCloud.rows" :total="tagCloud.total" />
 
     <!-- 重复占用（F-3，数据源 FEAT-1）：把「可释放空间」量化为清理动机 -->
     <StatsDuplicates

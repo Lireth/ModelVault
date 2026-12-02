@@ -334,7 +334,9 @@ export async function updateSettings(patch) {
   const nextBootstrap = normalizeBootstrapSettings(merged)
   const nextLibrary = normalizeLibrarySettings(merged)
 
-  const touchesBootstrap = 'modelsFolder' in patch || 'modelsFolders' in patch
+  // 分层判定按「键归属」而非固定字段名（O6）：引导层新增机器级字段
+  //（proxyMode/proxyUrl）后，仅提交这些字段的补丁同样要落引导文件
+  const touchesBootstrap = Object.keys(patch).some((k) => BOOTSTRAP_KEYS.has(k))
   const touchesLibrary = Object.keys(patch).some((k) => !BOOTSTRAP_KEYS.has(k))
 
   if (touchesBootstrap) {

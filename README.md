@@ -55,14 +55,15 @@
 - **批量操作**：`Ctrl+点击` 快速多选、`Shift+点击` 范围选择（与资源管理器同语义）；批量收藏/评分/NSFW/推荐参数（只填需修改字段，留空保持原值）/标签（添加/移除/替换三种模式，可从库内标签池点选，万级多选分块下发）/触发词填充/Civitai 识别/禁用/删除；长耗时批量可随时 `Esc` 请求取消并保留已完成部分
 - **Civitai 在线识别**：走 civitai.red 站点（NSFW 模型无需跳转即可识别），按文件 SHA256 反查模型版本，一键补全空缺的触发词与备注（绝不覆盖已有标注），可勾选示例图批量导入为封面；哈希结果持久缓存并由后台队列预热，首次识别也可秒级返回；设置页提供 Civitai 功能全局开关，关闭后主进程对每个联网通道 fail-closed 拒绝，实现零 Civitai 流量（不仅隐藏界面入口）；设置页另提供全库批量识别队列——后台串行反查未识别模型，命中即保存模型页链接并补全空缺的触发词与备注，带全局进度浮条、`Esc` 取消与连续失败熔断，未收录（404）结果缓存 24 小时避免重复请求
 - **应用内检查更新**：设置页一键查询 GitHub Releases 最新版本；启动后延迟静默自动检查（可关闭），发现新版本时提示并可直接在设置页下载
+- **网络代理**：设置页可切换「跟随系统 / 直连 / 手动代理」（手动支持 `http://`、`https://`、`socks5://` 地址，保存后立即生效、无需重启），统一覆盖 Civitai 识别、示例图/视频代理与应用内更新下载；代理为机器级配置，随系统留存而不随模型库迁移，地址格式不合法时保存会被忽略
 
 ### 数据与体验
 
 - **关联存储**：界面设置（主题/视图/智能视图/扫描规则等）与封面、参数、备注等用户数据全部保存在模型根目录的 `.modelvault/` 内，按相对路径关联，随文件夹移动/复制保持关联——换电脑打开即恢复完整配置；库内移动/重命名后重扫时自动重关联元数据（宁可不绑也绝不绑错）；库目录离线（被移动/盘符未挂载）时写入自动挂起并保留在内存，恢复后补写，绝不在失效路径重建目录；离线横幅与离线页提供「重新定位」入口——指向新路径即自动清理死条目、重扫并恢复全部标注/封面，挂起写入补落新根
 - **数据备份**：一键将当前库的设置与标注、封面打包为 zip，支持完整 / 仅标注 / 当前筛选结果三种范围，可恢复到任意模型文件夹（恢复前自动快照防覆盖）；提供模型库体检——幽灵标注 / 失效封面引用 / 孤儿封面 / 模型文件完整性（0 字节、头部不可解析、数据区截断）的只读检查；标注与封面问题支持一键安全修复，疑似损坏模型仅提示并引导重新下载/替换
 - **模型清单导出**：设置页「数据管理」中将当前搜索/筛选/排序结果导出为 CSV（Excel 可直接打开）/ Markdown 表格 / JSON（保留结构化字段），便于外部整理与分享
-- **库统计页**：侧栏「统计」入口一屏总览当前库——规模与分类占比、体积分布、标注覆盖率、基底/格式/评分分布、重复占用与体积 TOP5、近 30 天使用/从未打开概览
-- **体验细节**：亮/暗/跟随系统主题（同步原生标题栏）、强调色预设与自定义、卡片尺寸与展示内容配置、详情页全屏画廊、窗口尺寸位置记忆；内容区滚动超 240px 出现「返回顶部」悬浮按钮（平滑回顶）；窗口宽度 <960px 时侧栏操作区收起，标题栏 ☰ 菜单保留重新扫描/选择文件夹入口；第二实例启动不重复开窗，直接唤起并聚焦已运行窗口；设置页「关于」提供「复制诊断信息」（应用/运行时/平台版本一键进剪贴板，反馈问题免手打）；设置页单行截断的说明文字悬停显示完整内容；多选批量操作栏置顶常驻，不随模型列表滚动
+- **库统计页**：侧栏「统计」入口一屏总览当前库——规模与分类占比、体积分布、标注覆盖率、基底/格式/评分分布、重复占用与体积 TOP5、近 30 天使用/从未打开概览、标签价值云（按使用量分档字号，点击直接套用/取消该标签筛选，为标签合并与清理提供依据）；支持把全库使用轨迹导出为 CSV / JSON 留存，便于外部核对清理决策
+- **体验细节**：亮/暗/跟随系统主题（同步原生标题栏）、强调色预设与自定义、卡片尺寸与展示内容配置、详情页全屏画廊（滚轮缩放、拖拽平移、90° 旋转与一键复位）、窗口尺寸位置记忆；内容区滚动超 240px 出现「返回顶部」悬浮按钮（平滑回顶）；窗口宽度 <960px 时侧栏操作区收起，标题栏 ☰ 菜单保留重新扫描/选择文件夹入口；第二实例启动不重复开窗，直接唤起并聚焦已运行窗口；设置页「关于」提供「复制诊断信息」（应用/运行时/平台版本一键进剪贴板，反馈问题免手打）；设置页单行截断的说明文字悬停显示完整内容；多选批量操作栏置顶常驻，不随模型列表滚动
 
 ## 界面展示
 
@@ -138,6 +139,8 @@ npm start
 | `npm run test:coverage`     | 运行单元测试并生成覆盖率报告（含防退化阈值门禁）                                                |
 | `npm run smoke`             | 启动 `out/` 编译产物冒烟检查（主窗口/页面加载/preload+IPC 往返/图片协议）                       |
 | `npm run bench`             | 渲染层性能基准（默认 10k 合成模型：筛选/搜索/排序/拼音；`--models=50000`、`--check`、`--json`） |
+| `npm run size:check`        | 编译产物体积基线检查（与 `scripts/size-baseline.json` 对比，超出允许增长即失败）                |
+| `npm run size:baseline`     | 更新产物体积基线（体积变化合理时执行并提交基线文件）                                            |
 | `npm run preview`           | 以生产构建产物启动应用预览                                                                      |
 | `npm run dist`              | 编译并打包单文件便携版 EXE 到 `dist/{version}/`                                                 |
 | `npm run dist:dir`          | 编译并生成免安装目录（快速验证打包结果）                                                        |
@@ -156,7 +159,8 @@ ModelVault/
 ├── build/                        # 打包资源：应用图标 icon.ico
 ├── image/                        # 软件界面截图（README 展示用）
 ├── .github/workflows/            # CI 质量门禁（ci.yml）+ 标签发布构建（release.yml）
-├── scripts/                      # 工具脚本（启动冒烟 smoke / 应用图标生成 / CSP 检查）
+├── scripts/                      # 工具脚本（启动冒烟 smoke / 应用图标生成 / CSP 检查 /
+│                                 #   产物体积基线 size-check + size-baseline.json）
 ├── src/
 │   ├── shared/                   # 主/渲染进程共享契约与常量（分类标签/扩展名/默认设置/
 │   │                             #   枚举/错误码；IPC 契约注册表按域拆分在 ipc-schema/，
@@ -226,7 +230,7 @@ wrapHandler('my:channel', async (event, payload) => {
 
 ### 类型检查
 
-项目为纯 JavaScript，以 TypeScript 编译器 `checkJs` 模式做**纯类型检查**（`npm run typecheck`，无构建产物）：`tsconfig.json` 当前覆盖 `src/shared/`（IPC 通道单一来源注册表、默认设置等跨进程契约）、`src/preload/`、`src/main/` 全层（services、ipc handlers、协议/窗口/入口）以及 `src/renderer/src/` 全部 `.js`（store/composables/components 纯逻辑/常量；`.vue` 模板不在 checkJs 范围，由组件测试覆盖）。`src/renderer/src/store/global.d.ts` 声明 `window.api` 与 `*.vue`/`*.css` 模块。覆盖范围与严格度按棘轮渐进扩展：严格度开关仅开启「实测零错误（或一次性修复后归零）」的项（当前已开启十项：`strictNullChecks` / `strictFunctionTypes` / `strictBindCallApply` / `noImplicitThis` / `noFallthroughCasesInSwitch` / `noImplicitOverride` / `noUncheckedIndexedAccess` / `noImplicitReturns` / `useUnknownInCatchVariables` / `noImplicitAny`；剩余 `exactOptionalPropertyTypes`（实测 12，均为「可选参数接收可空值」形态）按错误量递增记账待消化，棘轮台账见 `tsconfig.json` 注释）。`useUnknownInCatchVariables` 消化模式已固化：catch 变量按 unknown 处理，`.message/.code/.name/.stack` 一律经 `src/shared/error-text.js` 纯助手（`errorMessage`/`errorCode`/`errorName`/`errorStack`）安全读取，非 Error 抛出值降级为可读文案、行为不漂移；为跨模块共享的数据结构补写 JSDoc 类型标注（如 `SchemaRule`/`WatcherState`/`BackupManifest` typedef）即可让检查器捕获字段改名/漏改类回归，也是消化剩余严格度开关的主要途径。
+项目为纯 JavaScript，以 TypeScript 编译器 `checkJs` 模式做**纯类型检查**（`npm run typecheck`，无构建产物）：`tsconfig.json` 当前覆盖 `src/shared/`（IPC 通道单一来源注册表、默认设置等跨进程契约）、`src/preload/`、`src/main/` 全层（services、ipc handlers、协议/窗口/入口）以及 `src/renderer/src/` 全部 `.js`（store/composables/components 纯逻辑/常量；`.vue` 模板不在 checkJs 范围，由组件测试覆盖）。`src/renderer/src/store/global.d.ts` 声明 `window.api` 与 `*.vue`/`*.css` 模块。覆盖范围与严格度按棘轮渐进扩展：严格度开关仅开启「实测零错误（或一次性修复后归零）」的项（当前已开启十一项：`strictNullChecks` / `strictFunctionTypes` / `strictBindCallApply` / `noImplicitThis` / `noFallthroughCasesInSwitch` / `noImplicitOverride` / `noUncheckedIndexedAccess` / `noImplicitReturns` / `useUnknownInCatchVariables` / `noImplicitAny` / `exactOptionalPropertyTypes`；待消化项已清空，棘轮收官，台账见 `tsconfig.json` 注释）。`useUnknownInCatchVariables` 消化模式已固化：catch 变量按 unknown 处理，`.message/.code/.name/.stack` 一律经 `src/shared/error-text.js` 纯助手（`errorMessage`/`errorCode`/`errorName`/`errorStack`）安全读取，非 Error 抛出值降级为可读文案、行为不漂移；为跨模块共享的数据结构补写 JSDoc 类型标注（如 `SchemaRule`/`WatcherState`/`BackupManifest` typedef）即可让检查器捕获字段改名/漏改类回归，也是消化剩余严格度开关的主要途径。
 
 ### 快捷键与窗口
 
@@ -241,11 +245,11 @@ wrapHandler('my:channel', async (event, payload) => {
 
 ### 测试
 
-单元测试位于 `tests/`（105 个文件 / 1954 用例；渲染层 store 测试自 appStore.test.js 按域拆分为 appStore*.test.js，共享装配在 `tests/helpers/storeTest.js`）：主进程纯逻辑与 IPC handler（node 环境）、渲染层 store 按域拆分测试、组件交互测试（`@vue/test-utils` + jsdom，文件头 `// @vitest-environment jsdom` 声明）。Electron API 在 `tests/setup.js` 中统一 mock，公共挂载/IPC 脚手架在 `tests/helpers/` 中复用。新增纯函数模块或组件交互时请同步补充用例，运行 `npm test` 验证；`npm run test:coverage` 受防退化阈值门禁约束（Statements 79% / Branches 71% / Functions 77% / Lines 81%），门禁按「实测基线下浮 ~10pt」口径随基线上移棘轮渐进上调（棘轮记录见 `vitest.config.mjs` 注释）。
+单元测试位于 `tests/`（111 个文件 / 2039 用例；渲染层 store 测试自 appStore.test.js 按域拆分为 appStore*.test.js，共享装配在 `tests/helpers/storeTest.js`）：主进程纯逻辑与 IPC handler（node 环境）、渲染层 store 按域拆分测试、组件交互测试（`@vue/test-utils` + jsdom，文件头 `// @vitest-environment jsdom` 声明）。Electron API 在 `tests/setup.js` 中统一 mock，公共挂载/IPC 脚手架在 `tests/helpers/` 中复用。新增纯函数模块或组件交互时请同步补充用例，运行 `npm test` 验证；`npm run test:coverage` 受防退化阈值门禁约束（Statements 79% / Branches 71% / Functions 77% / Lines 81%），门禁按「实测基线下浮 ~10pt」口径随基线上移棘轮渐进上调（棘轮记录见 `vitest.config.mjs` 注释）。
 
 ### CI 与发版
 
-- `ci.yml`：push 到 main / PR 时运行质量门禁（Node 24 单腿：ESLint → Prettier → 类型检查 → 单元测试（含覆盖率门禁）→ 三端编译 → 产物完整性校验 → 启动冒烟 → 覆盖率归档；`release.yml` 打包同为 Node 24，验证与出货构建口径统一）
+- `ci.yml`：push 到 main / PR 时运行质量门禁（Node 24 单腿：ESLint → Prettier → 类型检查 → 单元测试（含覆盖率门禁）→ 三端编译 → 产物完整性校验 → 产物体积基线 → 启动冒烟 → 覆盖率归档；`release.yml` 打包同为 Node 24，验证与出货构建口径统一）
 - `release.yml`：推送 `v*` 标签触发 Windows 打包，自动创建 GitHub Release 并附加 EXE 与 SHA256 校验和（标签版本须与 `package.json` 一致，不一致构建提前失败）
 - **发版流程与版本号约定（A2）**：目标约定为 `v{major}.{minor}.{patch}` 语义化格式（如 `v0.8.0`）——更新 `package.json` 版本号并提交 → `git tag v0.8.0` → 推送标签即自动构建并创建 Release（默认标记为 Latest）；打包流程可在 Actions 页用 `workflow_dispatch` 输入版本号做不建 Release 的演练。**当前公测沿用 `Beta-{minor}` 遗留标签**（如 `Beta-0.8`）：不触发 `release.yml`，需本地 `npm run dist` 打包后手动创建 Pre-release 并上传 `ModelVault-{version}.exe` 与 `.sha256`。应用内更新只识别 v 前缀纯数字三段版本（V-06 安全设计），Beta 标签发布不会出现在应用内更新提示中；Latest 为遗留标签时会自动回查 Release 列表取最新合规版本，列表内也无合规版本则视为暂无更新
 - **定时依赖审计**：每周一 04:00 UTC 对 lockfile 执行依赖漏洞巡检（不跑完整门禁），填补 main 分支无推送时的 CVE 检测空白

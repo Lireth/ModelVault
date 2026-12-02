@@ -142,7 +142,11 @@ export const MAX_TAG_LEN = 32
 export const MAX_SAVED_VIEWS = 20
 export const MAX_SAVED_VIEW_NAME = 30
 
-/** 智能视图内自由标签筛选数量上限（与单模型标签上限同值但语义独立） */
+/**
+ * 自由标签筛选数量上限（同时约束「智能视图保存」与「当前筛选」，单一来源）：
+ * 两处同值是有意为之——保证当前生效的多标签筛选永远能存成智能视图。
+ * 主进程 schema（settings:savedViews.tagFilters）与渲染层切换入口共用。
+ */
 export const MAX_VIEW_TAG_FILTERS = 20
 
 /** 单次导入 Civitai 示例图数量上限（schema、handler 与详情页文案共用） */
@@ -155,3 +159,14 @@ export const MAX_IMPORT_IMAGES = 20
  * 扫描/局部扫描被 isRegisteredLibrary 拒绝。
  */
 export const MAX_LIBRARY_PATH_LENGTH = 1000
+
+/**
+ * 网络代理模式（O6 单一来源）：看齐 Electron session.setProxy 的三种口径——
+ * system 跟随系统代理（默认，net.fetch 原生行为）/ direct 直连（显式绕过
+ * 系统代理）/ manual 手动指定（使用 settings.proxyUrl）。
+ * 代理属机器级设置，存放在引导层（不随模型文件夹迁移）。
+ */
+export const PROXY_MODE_KEYS = new Set(['system', 'direct', 'manual'])
+
+/** 手动代理地址长度上限（schema 与规范化共用） */
+export const MAX_PROXY_URL_LEN = 200

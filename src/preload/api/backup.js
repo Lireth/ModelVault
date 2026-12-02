@@ -5,7 +5,9 @@ export const backupModelApi = {
   /**
    * 导出模型清单（FN-04）：渲染层按当前筛选结果生成 csv/markdown/json 文本，
    * 主进程弹保存对话框并原子写入；返回 { ok, path, sizeBytes } / { canceled } / { error }
-   * @param {{ format: string, content: string }} payload 清单格式与文本内容
+   * @param {{ format: string, content: string, kind?: string }} payload
+   *   清单格式、文本内容与种类（kind: 'models' 默认｜'usage' 使用统计——
+   *   仅影响对话框标题与默认文件名，O7）
    */
   exportModelList: (payload) =>
     invokeValidated('models:exportModelList', payload),

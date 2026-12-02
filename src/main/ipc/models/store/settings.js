@@ -5,6 +5,7 @@
 import logger from '../../../logger'
 import { sanitizeLogText } from '../../../utils'
 import { getSettings, updateSettings } from '../../../services/store'
+import { applyNetworkProxy } from '../../../services/network-proxy'
 import { setHashWarmupConcurrency } from '../../../services/hash-warmup'
 import { syncWatcher } from '../../../services/watcher'
 import { wrapHandler, checkExistingDirectory } from '../../handler'
@@ -61,6 +62,9 @@ export function registerSettingsHandlers() {
       }
       await updateSettings(patch)
       const settings = getSettings()
+      // O6：网络代理随保存立即生效（后续识别/示例图/更新下载即走新代理，
+      // 无需重启）；配置未变化时内部按签名去重，不打断在途连接
+      await applyNetworkProxy(settings)
       // 哈希预热并发数随设置联动（OPT-3）：保存后立即生效（线程池并行度 +
       // 预热 lane 数同步），无需等待下次扫描/切库重新播种
       setHashWarmupConcurrency(settings.hashWarmupConcurrency)

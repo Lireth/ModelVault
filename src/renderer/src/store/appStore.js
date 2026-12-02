@@ -94,6 +94,7 @@ export {
   allTags,
   tagCounts,
   visibleTags,
+  toggleTagFilter,
 } from './filter'
 
 // 全库标签管理（F4：设置页标签管理面板）
@@ -125,7 +126,7 @@ export {
 } from './cover-overrides'
 
 // 当前筛选结果导出（FN-04）
-export { exportModelList } from './model-export'
+export { exportModelList, exportUsageStats } from './model-export'
 
 // 模型对比（FN-03）
 export { compareState, openCompare, closeCompare } from './compare'

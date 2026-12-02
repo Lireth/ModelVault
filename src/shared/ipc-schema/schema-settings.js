@@ -4,7 +4,9 @@ import { vArr, vBool, vInt, vObj, vStr } from './rules'
 import {
   AUTO_WARMUP_CONCURRENCY,
   MAX_LIBRARY_PATH_LENGTH,
+  MAX_PROXY_URL_LEN,
   MAX_SAVED_VIEWS,
+  MAX_VIEW_TAG_FILTERS,
   MAX_WARMUP_CONCURRENCY,
 } from '../app-enums'
 
@@ -22,6 +24,10 @@ export const SETTINGS_SCHEMAS = {
       }),
       autoScan: vBool(),
       excludeDirs: vArr({ max: 100, items: vStr({ max: 100 }) }),
+      // O6 网络代理（引导层/机器级）：模式枚举与地址长度在此 fail-fast，
+      // 协议/格式细化由 normalizeProxyUrl 收口
+      proxyMode: vStr({ max: 16 }),
+      proxyUrl: vStr({ max: MAX_PROXY_URL_LEN }),
       theme: vStr({ max: 16 }),
       accentColor: vStr({ max: 32 }),
       cardSize: vStr({ max: 16 }),
@@ -63,7 +69,10 @@ export const SETTINGS_SCHEMAS = {
             baseFilter: vStr({ max: 64 }),
             // 自由标签筛选（FEAT-01）：数组（多标签 AND）；旧 tagFilter 单字符串
             // 字段保留兼容历史设置，主进程 normalize 会迁移为 tagFilters
-            tagFilters: vArr({ max: 20, items: vStr({ max: 32 }) }),
+            tagFilters: vArr({
+              max: MAX_VIEW_TAG_FILTERS,
+              items: vStr({ max: 32 }),
+            }),
             tagFilter: vStr({ max: 32 }),
             showFavoritesOnly: vBool(),
             showDuplicatesOnly: vBool(),

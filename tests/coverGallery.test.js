@@ -209,8 +209,8 @@ describe('CoverGallery 焦点管理（issue #78，useDialogFocus 接入）', () 
     expect(document.activeElement).toBe(overlay)
 
     const closeBtn = wrapper.find('.gallery-close').element
-    // 工具栏按钮序：缩小 / 放大 / 复位 / 设默认 / 删除——删除为 Tab 序列末位
-    const delBtn = wrapper.findAll('.gallery-toolbar .gallery-btn')[4].element
+    // 工具栏按钮序：缩小 / 放大 / 逆时针 / 顺时针 / 复位 / 设默认 / 删除——删除为 Tab 序列末位
+    const delBtn = wrapper.find('.gallery-toolbar .gallery-danger').element
 
     // 末元素 Tab → 循环回首元素（关闭按钮）
     delBtn.focus()

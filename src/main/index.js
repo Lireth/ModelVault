@@ -8,6 +8,7 @@ import { registerWindowShortcuts } from './menu'
 import { registerIpcHandlers } from './ipc'
 import { registerImageScheme, registerImageProtocolHandler } from './protocol'
 import { loadSettings } from './services/store'
+import { applyNetworkProxy } from './services/network-proxy'
 import { scheduleStartupUpdateCheck } from './services/updater'
 import { scheduleAutoBackupCheck } from './services/auto-backup'
 import { quitAfterFlush } from './quit'
@@ -122,10 +123,13 @@ async function startApp() {
 
       // 启动链路并行化（OP-01）：设置与窗口状态互不依赖，并行读取后再一次性
       // 创建窗口，缩短首屏前的串行 IO 等待。
-      const [, windowState] = await Promise.all([
+      const [settings, windowState] = await Promise.all([
         loadSettings(),
         loadWindowState(),
       ])
+      // O6：代理配置在建窗与任何联网请求之前应用（Civitai/更新下载共用默认
+      // session）；失败仅告警，回落原有网络配置
+      await applyNetworkProxy(settings)
 
       const win = await createMainWindow(windowState)
       registerWindowShortcuts(win)

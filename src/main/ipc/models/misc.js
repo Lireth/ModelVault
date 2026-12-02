@@ -238,7 +238,7 @@ export function registerMiscHandlers() {
   // 原生保存对话框与原子落盘；不接受渲染层传入路径，避免任意文件写入。
   wrapHandler(
     'models:exportModelList',
-    async (event, { format, content } = {}) => {
+    async (event, { format, content, kind } = {}) => {
       const specs = {
         csv: { ext: 'csv', label: 'CSV 文件' },
         markdown: { ext: 'md', label: 'Markdown 文件' },
@@ -253,14 +253,18 @@ export function registerMiscHandlers() {
       if (Buffer.byteLength(content, 'utf-8') > 32 * 1024 * 1024) {
         return { error: '导出内容过大（上限 32MB）' }
       }
+      // O7：usage 与模型清单共用同一写入链路，仅标题/默认文件名不同
+      const isUsage = kind === 'usage'
+      const dialogTitle = isUsage ? '导出使用统计' : '导出模型清单'
+      const fileBase = isUsage ? 'modelvault-usage' : 'modelvault-models'
       const win = BrowserWindow.fromWebContents(event.sender)
       const date = new Date().toISOString().slice(0, 10)
       // 同 popupMenu：win 为 null 时 Electron 按无父窗对话框处理，cast 仅收窄类型
       const result = await dialog.showSaveDialog(
         /** @type {import('electron').BrowserWindow} */ (win),
         {
-          title: '导出模型清单',
-          defaultPath: `modelvault-models-${date}.${spec.ext}`,
+          title: dialogTitle,
+          defaultPath: `${fileBase}-${date}.${spec.ext}`,
           filters: [{ name: spec.label, extensions: [spec.ext] }],
         },
       )
@@ -268,7 +272,9 @@ export function registerMiscHandlers() {
       try {
         await atomicWriteFile(result.filePath, content)
         const stat = await fs.stat(result.filePath)
-        logger.info(`模型清单已导出: ${result.filePath}（${stat.size} 字节）`)
+        logger.info(
+          `${isUsage ? '使用统计' : '模型清单'}已导出: ${result.filePath}（${stat.size} 字节）`,
+        )
         return { ok: true, path: result.filePath, sizeBytes: stat.size }
       } catch (err) {
         logger.warn(`模型清单导出失败: ${errorMessage(err)}`)

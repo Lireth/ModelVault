@@ -1,8 +1,8 @@
 <script setup>
-import { onMounted } from 'vue'
+import { onMounted, ref } from 'vue'
 import CrossLibraryOverview from './CrossLibraryOverview.vue'
 import StatsSection from './StatsSection.vue'
-import { closeStats } from '../store/appStore'
+import { closeStats, exportUsageStats } from '../store/appStore'
 import { useDialogFocus } from '../composables/useDialogFocus'
 
 /**
@@ -14,6 +14,7 @@ import { useDialogFocus } from '../composables/useDialogFocus'
  * 焦点管理（O10/OPT-03）：页面级视图（非遮罩模态，trap=false）——
  * 挂载（打开）时焦点移入页面容器，关闭（卸载）时归还触发元素，
  * 与详情页/对比面板共用 useDialogFocus 同一可达性标准。
+ * O7：头部提供使用统计导出（全库口径），清理决策可在外部留存依据。
  */
 
 // 组件随打开态挂载（App 侧 v-if），故在挂载时机做焦点进入
@@ -22,6 +23,23 @@ const { containerRef, focusIn } = useDialogFocus({
   onClose: closeStats,
 })
 onMounted(focusIn)
+
+/** 导出进行中（保存对话框期间禁用按钮，防重复触发） */
+const exporting = ref(false)
+
+/**
+ * 导出全库使用统计（O7）：csv 便于表格核对，json 便于二次分析
+ * @param {'csv'|'json'} format 导出格式
+ */
+async function onExport(format) {
+  if (exporting.value) return
+  exporting.value = true
+  try {
+    await exportUsageStats(format)
+  } finally {
+    exporting.value = false
+  }
+}
 </script>
 
 <template>
@@ -34,20 +52,38 @@ onMounted(focusIn)
   >
     <header class="stats-header">
       <h2>库统计</h2>
-      <button class="wc-btn" title="关闭统计页" @click="closeStats">
-        <svg
-          viewBox="0 0 16 16"
-          width="12"
-          height="12"
-          fill="none"
-          stroke="currentColor"
-          stroke-width="1.8"
-          stroke-linecap="round"
-          aria-hidden="true"
+      <div class="stats-actions">
+        <button
+          class="btn"
+          :disabled="exporting"
+          title="导出全库使用轨迹（CSV，Excel 可直接打开）"
+          @click="onExport('csv')"
         >
-          <path d="M4 4l8 8M12 4l-8 8" />
-        </svg>
-      </button>
+          导出使用统计…
+        </button>
+        <button
+          class="btn"
+          :disabled="exporting"
+          title="导出全库使用轨迹（JSON，保留结构化字段）"
+          @click="onExport('json')"
+        >
+          JSON…
+        </button>
+        <button class="wc-btn" title="关闭统计页" @click="closeStats">
+          <svg
+            viewBox="0 0 16 16"
+            width="12"
+            height="12"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.8"
+            stroke-linecap="round"
+            aria-hidden="true"
+          >
+            <path d="M4 4l8 8M12 4l-8 8" />
+          </svg>
+        </button>
+      </div>
     </header>
 
     <div class="stats-body">
@@ -88,6 +124,13 @@ onMounted(focusIn)
 
 .stats-header h2 {
   font-size: var(--font-lg);
+}
+
+/* 头部操作区（导出使用统计 + 关闭）：与标题两端对齐 */
+.stats-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
 }
 
 /* 主体自适应缩进：与设置页一致，内容区随窗口保持适当占用 */

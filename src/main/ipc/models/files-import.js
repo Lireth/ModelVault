@@ -127,7 +127,8 @@ function importAbortError() {
  * - 返回前保证源/目标句柄均已关闭，Windows 上可立即 rename/unlink。
  * @param {string} src 源文件
  * @param {string} dst 目标文件
- * @param {{signal?: AbortSignal|null, onProgress?: (bytes: number) => void}} [options]
+ * @param {{signal?: AbortSignal|null|undefined,
+ *   onProgress?: ((bytes: number) => void)|undefined}} [options]
  */
 async function copyFileWithProgress(src, dst, { signal, onProgress } = {}) {
   /** @type {import('node:fs/promises').FileHandle|null} */
@@ -201,8 +202,9 @@ async function unlinkMovedSource(src, warnings) {
  * @param {string} src
  * @param {string} dst
  * @param {'copy'|'move'} mode
- * @param {{size: number, signal?: AbortSignal|null,
- *   onProgress?: (bytes: number) => void, warnings?: string[]}} options
+ * @param {{size: number, signal?: AbortSignal|null|undefined,
+ *   onProgress?: ((bytes: number) => void)|undefined,
+ *   warnings?: string[]|undefined}} options
  */
 async function transferFile(
   src,
@@ -265,7 +267,7 @@ async function getTargetFreeBytes(targetDir) {
  * 把库外任意模型扩展名文件搬入库并从原位删除（#198）。删除是破坏性原语，
  * 来源清单必须经原生对话框由用户确认，渲染层确认不作数；copy 不动源
  * 文件，维持拖拽零打断体验。
- * @param {{mode: 'copy'|'move', win: any, paths?: string[]}} options
+ * @param {{mode: 'copy'|'move', win: any, paths?: string[]|undefined}} options
  * @returns {Promise<{sourcePaths: string[], canceled?: undefined, error?: undefined} | {canceled: true, sourcePaths?: undefined, error?: undefined} | {error: string, sourcePaths?: undefined, canceled?: undefined}>}
  *   三属性互斥：成功仅 sourcePaths，取消仅 canceled，失败仅 error
  */
@@ -455,7 +457,7 @@ async function checkImportCapacity(targetDir, copyBytes) {
  * 搬运单个来源（模型 + 同名 sidecar），返回导入/取消/失败状态。
  * @param {string} source 来源绝对路径
  * @param {{mode: 'copy'|'move', root: string, targetDir: string,
- *   signal?: AbortSignal|null, aborted: () => boolean,
+ *   signal?: AbortSignal|null|undefined, aborted: () => boolean,
  *   onBytes: (bytes: number) => void}} ctx 搬运上下文
  * @returns {Promise<{imported: boolean, renamed?: boolean, canceled?: boolean,
  *   failedError?: string, warnings?: string[]}>}
@@ -541,7 +543,7 @@ async function importOneSource(source, ctx) {
 /**
  * 逐项搬运并汇总进度/失败/警告（取消在条目间隙与复制分块中生效）。
  * @param {{uniqueSources: string[], mode: 'copy'|'move', root: string,
- *   targetDir: string, win: any, signal?: AbortSignal|null,
+ *   targetDir: string, win: any, signal?: AbortSignal|null|undefined,
  *   totalBytes: number}} options 搬运参数
  * @returns {Promise<{imported: number, renamed: number, failed: object[],
  *   warnings: string[], canceled: boolean}>}
@@ -635,8 +637,8 @@ async function transferImportFiles({
 
 /**
  * 导入外部模型文件（复制/移动入台，F2）。
- * @param {{mode?: string, win?: any, signal?: AbortSignal|null,
- *   paths?: string[]}} [options]
+ * @param {{mode?: string|undefined, win?: any, signal?: AbortSignal|null|undefined,
+ *   paths?: string[]|undefined}} [options]
  *   导入方式、来源窗口、取消信号（OPT-02：models:cancelOp 在文件间隙/
  *   分块复制中途中止；已完成条目保留，未完成目标清理）与拖拽来源路径
  *   （F-4：提供时跳过来源选择框，路径仍走扩展名/普通文件/库内位置校验）

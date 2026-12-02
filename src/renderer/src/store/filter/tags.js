@@ -1,12 +1,33 @@
 import { computed } from 'vue'
 import { state } from '../state'
+import { toast } from '../toast'
 import { visibleModels } from './visibility'
 import { zhCollator } from './collator'
+import { MAX_VIEW_TAG_FILTERS } from '../../../../shared/app-enums'
 
 /**
  * 标签计数与分类计数派生（O6 自 filter.js 拆出）：
- * 全库/可见口径的自由标签池与侧栏分类计数。
+ * 全库/可见口径的自由标签池与侧栏分类计数，以及标签筛选切换动作。
  */
+
+/**
+ * 切换单个标签的选中态（多标签为 AND 语义，F6 标签云与结果栏共用）。
+ * 数组整体替换保持 shallowReactive 的数组级响应约定。
+ * 上限与智能视图 schema 同源（MAX_VIEW_TAG_FILTERS）：当前筛选总能存成视图。
+ * @param {string} tag 标签
+ */
+export function toggleTagFilter(tag) {
+  if (
+    !state.tagFilters.includes(tag) &&
+    state.tagFilters.length >= MAX_VIEW_TAG_FILTERS
+  ) {
+    toast('warn', `最多同时筛选 ${MAX_VIEW_TAG_FILTERS} 个标签`)
+    return
+  }
+  state.tagFilters = state.tagFilters.includes(tag)
+    ? state.tagFilters.filter((t) => t !== tag)
+    : [...state.tagFilters, tag]
+}
 
 /**
  * 全库自由标签使用计数（F4 标签管理面板数据源）：标签 -> 使用模型数。

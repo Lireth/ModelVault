@@ -35,10 +35,14 @@
     //   typedef 并经 import('./…') 复用（IndexUpdateEntry/DuplicateMember/
     //   TransferItem/WarmupTask/HashPoolTask/SnapshotEntry/DeliverQueueEntry/
     //   MetaFlagResolvers 等）；事件回调 payload 按主进程实际发送形状标注
-    // 待消化记账（实测错误量为开启成本，修复后随棘轮开启）：
-    //   exactOptionalPropertyTypes（12，均为「可选参数接收可空值」形态——
-    //   signal: AbortSignal|null|undefined 传入 signal?: AbortSignal|null
-    //   类声明，修复模式为目标属性类型补 | undefined）
+    // 2026-12-02 已开启（O9 批次，12→0）：exactOptionalPropertyTypes
+    //   ——可选属性不再隐式接受 undefined：11 处为「可选参数接收可空值」形态，
+    //   在目标（被调用方）JSDoc 上为 signal/paths/onProgress/warnings/
+    //   excludeDirs/extensions/subDirs 补 | undefined（运行时零改动，语义即
+    //   「显式传 undefined 与省略等价」的既有事实）；第 12 处 parseBackupManifest
+    //   改判别联合返回 {ok:true,manifest}|{ok:false,error}，把内部不变式编码进
+    //   类型，调用方按 ok 收窄即得非空字段
+    // 待消化记账（实测错误量为开启成本，修复后随棘轮开启）：无（棘轮已收官）
     "useUnknownInCatchVariables": true,
     "strictNullChecks": true,
     "strictFunctionTypes": true,
@@ -49,6 +53,7 @@
     "noUncheckedIndexedAccess": true,
     "noImplicitReturns": true,
     "noImplicitAny": true,
+    "exactOptionalPropertyTypes": true,
     "skipLibCheck": true
   },
   "include": [

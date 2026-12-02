@@ -78,6 +78,8 @@ const EXPECTED_EXPORTS = [
   'allTags',
   'tagCounts',
   'visibleTags',
+  // 标签筛选切换单一实现（F6：结果栏下拉与统计页标签云共用）
+  'toggleTagFilter',
   'duplicateIdSet',
   'duplicateWastedBytes',
   'allDuplicateWastedBytes',
@@ -103,6 +105,8 @@ const EXPECTED_EXPORTS = [
   'clearCoverOverrides',
   // 模型清单导出（FN-04；buildCsv 等构造器经 store/model-export 直测）
   'exportModelList',
+  // 使用统计导出（O7）
+  'exportUsageStats',
   // 模型对比（FN-03）
   'compareState',
   'openCompare',

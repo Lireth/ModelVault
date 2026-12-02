@@ -4,12 +4,14 @@ import {
   CARD_SIZE_KEYS,
   HASH_WARMUP_KEYS,
   MAX_LIBRARY_PATH_LENGTH,
+  MAX_PROXY_URL_LEN,
   MAX_SAVED_VIEW_NAME,
   MAX_SAVED_VIEWS,
   MAX_TAG_LEN,
   MAX_VIEW_TAG_FILTERS,
   MAX_WARMUP_CONCURRENCY,
   NSFW_BLUR_KEYS,
+  PROXY_MODE_KEYS,
   SORT_BY_KEYS,
   VIEW_MODE_KEYS,
 } from '../../shared/app-enums'
@@ -26,6 +28,12 @@ const VALID_THEMES = new Set(['dark', 'light', 'system'])
 
 /** 强调色取值：预设 key（短字符串，渲染层解析未知值回退默认）或 #rrggbb 自定义色 */
 const ACCENT_COLOR_RE = /^#[0-9a-fA-F]{6}$/
+
+/**
+ * 手动代理地址（O6）：仅接受带协议的绝对地址（http/https/socks5），
+ * 不做可达性探测——代理服务可能稍后才启动，连不上由请求失败路径兜底。
+ */
+const PROXY_URL_RE = /^(https?|socks5):\/\/\S+$/
 
 /**
  * 规范化强调色：预设 key（≤20 字符）或自定义 hex，其余回退默认
@@ -48,9 +56,14 @@ function defaultSettings() {
   }
 }
 
-/** 默认引导设置 */
+/** 默认引导设置（O6 起含机器级网络代理配置） */
 export function defaultBootstrapSettings() {
-  return { modelsFolder: '', modelsFolders: [] }
+  return {
+    modelsFolder: '',
+    modelsFolders: [],
+    proxyMode: DEFAULT_SETTINGS.proxyMode,
+    proxyUrl: DEFAULT_SETTINGS.proxyUrl,
+  }
 }
 
 /**
@@ -226,7 +239,21 @@ function normalizeModelsFolders(rawFolders, modelsFolder) {
 }
 
 /**
- * 规范化引导字段：仅接受 modelsFolder / modelsFolders
+ * 规范化手动代理地址（O6）：空串表示未配置（合法形态）；非 http(s)/socks5
+ * 协议、超长或含空白的值一律回退空串（避免把非法规则交给 setProxy）。
+ * @param {unknown} raw 设置原文
+ * @returns {string} 合法代理地址或空串
+ */
+function normalizeProxyUrl(raw) {
+  if (typeof raw !== 'string') return DEFAULT_SETTINGS.proxyUrl
+  const value = raw.trim()
+  if (!value) return ''
+  if (value.length > MAX_PROXY_URL_LEN) return ''
+  return PROXY_URL_RE.test(value) ? value : ''
+}
+
+/**
+ * 规范化引导字段：modelsFolder / modelsFolders + 机器级网络代理（O6）
  * @param {any} raw 原始设置对象（不可信输入）
  */
 export function normalizeBootstrapSettings(raw) {
@@ -246,6 +273,12 @@ export function normalizeBootstrapSettings(raw) {
       raw?.modelsFolders,
       raw?.modelsFolder,
     ),
+    // O6：代理模式枚举收口（非法值回退跟随系统），地址仅在 manual 下有意义
+    //（其余模式保留原值，便于用户切回 manual 时不必重填）
+    proxyMode: PROXY_MODE_KEYS.has(raw?.proxyMode)
+      ? raw.proxyMode
+      : DEFAULT_SETTINGS.proxyMode,
+    proxyUrl: normalizeProxyUrl(raw?.proxyUrl),
   }
 }
 

@@ -52,8 +52,9 @@ const PROGRESS_EMIT_INTERVAL_MS = 80
  *
  * @param {string} root 模型根目录绝对路径
  * @param {((progress: {dirs: number, found: number, current: string}) => void)|null} [onProgress] 进度回调（null/缺省均不推送）
- * @param {{excludeDirs?: string[]|Set<string>, extensions?: string[]|Set<string>,
- *   signal?: AbortSignal, subDirs?: string[]}} [options]
+ * @param {{excludeDirs?: string[]|Set<string>|undefined,
+ *   extensions?: string[]|Set<string>|undefined,
+ *   signal?: AbortSignal|undefined, subDirs?: string[]|undefined}} [options]
  *   额外排除的目录名（不区分大小写）、扫描的文件扩展名、取消信号；
  *   subDirs 为 A-03 子树局部扫描的相对根 POSIX 目录列表（'' 表示根直属）
  * @returns {Promise<{models: Array<Record<string, any>>, errors: Array<{dir: string, message: string}>,

@@ -59,9 +59,10 @@ export const LIB_COVERS_PREFIX = 'library/covers/'
 
 /**
  * 校验并解析备份清单（纯函数）。
+ * 判别联合返回（exactOptionalPropertyTypes：把「ok=false 必有 error、
+ * ok=true 必有 manifest」的内部不变式编码进类型，调用方按 ok 收窄即可）。
  * @param {Uint8Array|null|undefined} bytes manifest.json 的内容字节
- * @returns {{ok: boolean, manifest?: BackupManifest, error?: string}}
- *   ok=false 时 error 必有值；ok=true 时 manifest 必有值
+ * @returns {{ok: true, manifest: BackupManifest} | {ok: false, error: string}}
  */
 export function parseBackupManifest(bytes) {
   if (!bytes || bytes.byteLength === 0) {
