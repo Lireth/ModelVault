@@ -6,6 +6,7 @@ import SettingsAppearance from './settings/SettingsAppearance.vue'
 import SettingsBackup from './settings/SettingsBackup.vue'
 import SettingsGeneral from './settings/SettingsGeneral.vue'
 import SettingsScan from './settings/SettingsScan.vue'
+import SettingsShortcuts from './settings/SettingsShortcuts.vue'
 import SettingsTags from './settings/SettingsTags.vue'
 import { useSettingsForm } from '../composables/useSettingsForm'
 import { SETTINGS_FORM_FIELDS } from '../../../shared/defaults'
@@ -23,6 +24,7 @@ import {
  * - 「通用」（文件夹/导入/自动扫描等开关）→ settings/SettingsGeneral.vue
  * - 「扫描」（文件类型/排除目录/哈希预热）→ settings/SettingsScan.vue
  * - 「外观」（主题/强调色/卡片尺寸/排序/展示开关）→ settings/SettingsAppearance.vue
+ * - 「快捷键」（全局快捷键自定义）→ settings/SettingsShortcuts.vue
  * - 「关于」（应用信息/检查更新/日志诊断）→ settings/SettingsAbout.vue
  * - 「标签管理」（全库重命名/合并/移除）→ settings/SettingsTags.vue
  * - 「数据管理」（备份恢复 + 全库示例图清理）→ settings/SettingsBackup.vue
@@ -203,6 +205,9 @@ async function onSave() {
 
       <!-- 外观（OPT-01 拆分：settings/SettingsAppearance.vue） -->
       <SettingsAppearance :form="form" />
+
+      <!-- 快捷键（F4 拆分：settings/SettingsShortcuts.vue，捕获即保存） -->
+      <SettingsShortcuts />
 
       <!-- 标签管理（F4 拆分：settings/SettingsTags.vue，全库重命名/合并/移除） -->
       <SettingsTags />

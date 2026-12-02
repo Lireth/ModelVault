@@ -78,6 +78,21 @@ function makeComponentApiMock() {
       transferToLibrary: vi.fn(() =>
         Promise.resolve({ transferred: 0, skipped: [], failed: [] }),
       ),
+      // F5：跨库传输预检（默认干净报告，不追加确认层）
+      transferPrecheck: vi.fn(() =>
+        Promise.resolve({
+          targetRoot: 'D:\\target',
+          mode: 'copy',
+          total: 0,
+          transferable: 0,
+          totalBytes: 0,
+          conflicts: [],
+          missing: [],
+          outside: [],
+          freeBytes: null,
+          spaceOk: true,
+        }),
+      ),
       warmupHash: vi.fn(() => Promise.resolve({ ok: true })),
       checkHealth: vi.fn(() => Promise.resolve({ report: null })),
       repairHealth: vi.fn(() => Promise.resolve({ repaired: {} })),

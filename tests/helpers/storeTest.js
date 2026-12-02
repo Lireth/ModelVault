@@ -59,6 +59,21 @@ export function makeApiMock() {
       organizeByTags: vi.fn(),
       civitaiImportImages: vi.fn(),
       transferToLibrary: vi.fn(),
+      // F5：跨库传输预检（默认干净报告 = 无冲突/无缺失/空间充足）
+      transferPrecheck: vi.fn(() =>
+        Promise.resolve({
+          targetRoot: 'D:\\target',
+          mode: 'copy',
+          total: 0,
+          transferable: 0,
+          totalBytes: 0,
+          conflicts: [],
+          missing: [],
+          outside: [],
+          freeBytes: null,
+          spaceOk: true,
+        }),
+      ),
       partialScan: vi.fn(),
       warmupHash: vi.fn(() => Promise.resolve({ ok: true })),
       onScanProgress: vi.fn(() => () => {}),

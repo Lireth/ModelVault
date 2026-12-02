@@ -10,6 +10,10 @@ import {
   transferTargets,
 } from '../src/renderer/src/store/transfer'
 import { defaultSettings, state } from '../src/renderer/src/store/appStore'
+import {
+  acceptConfirm,
+  rejectConfirm,
+} from '../src/renderer/src/store/appStore'
 
 /**
  * 跨库移动/复制渲染层编排测试（F-3，O-1 覆盖盲区回补）：
@@ -354,6 +358,76 @@ describe('confirmTransfer', () => {
     await pending
     cancelTransfer()
     expect(api.models.cancelOp).toHaveBeenCalledTimes(1)
+    expect(transferState.busy).toBe(false)
+  })
+
+  it('F5 预检有冲突：先弹确认层，取消则不发起传输且浮层保持', async () => {
+    state.folder = CUR
+    state.settings.modelsFolders = [CUR, OTHER]
+    openTransferToLibrary([`${CUR}\\a.safetensors`])
+    api.models.transferPrecheck.mockResolvedValue({
+      targetRoot: OTHER,
+      mode: 'move',
+      total: 1,
+      transferable: 0,
+      totalBytes: 1024,
+      conflicts: [{ id: `${CUR}\\a.safetensors`, relKey: 'a.safetensors' }],
+      missing: [],
+      outside: [],
+      freeBytes: null,
+      spaceOk: true,
+    })
+
+    const pending = confirmTransfer(OTHER)
+    // 预检是异步的：等待确认层升起后再取消
+    for (let i = 0; i < 50 && !state.confirm.visible; i++) {
+      await Promise.resolve()
+    }
+    expect(state.confirm.visible).toBe(true)
+    expect(state.confirm.text).toContain('已有同名文件')
+    rejectConfirm()
+    await pending
+
+    expect(api.models.transferToLibrary).not.toHaveBeenCalled()
+    expect(transferState.visible).toBe(true)
+    expect(transferState.busy).toBe(false)
+  })
+
+  it('F5 预检有风险时确认继续：按原链路传输', async () => {
+    state.folder = CUR
+    state.settings.modelsFolders = [CUR, OTHER]
+    openTransferToLibrary([`${CUR}\\a.safetensors`])
+    api.models.transferPrecheck.mockResolvedValue({
+      targetRoot: OTHER,
+      mode: 'move',
+      total: 1,
+      transferable: 0,
+      totalBytes: 1024,
+      conflicts: [],
+      missing: [],
+      outside: [],
+      freeBytes: 1024,
+      spaceOk: false,
+    })
+    api.models.transferToLibrary.mockResolvedValue({
+      transferred: 1,
+      mode: 'move',
+      targetRoot: OTHER,
+      failed: [],
+      skipped: [],
+    })
+    api.models.scan.mockImplementation(() => scanOk())
+
+    const pending = confirmTransfer(OTHER)
+    for (let i = 0; i < 50 && !state.confirm.visible; i++) {
+      await Promise.resolve()
+    }
+    expect(state.confirm.visible).toBe(true)
+    expect(state.confirm.text).toContain('空间不足')
+    acceptConfirm()
+    await pending
+
+    expect(api.models.transferToLibrary).toHaveBeenCalledTimes(1)
     expect(transferState.busy).toBe(false)
   })
 })

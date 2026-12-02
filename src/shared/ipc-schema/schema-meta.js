@@ -61,6 +61,19 @@ export const META_SCHEMAS = {
       mode: vStr({ required: true, max: 8 }),
     },
   }),
+  // 跨库传输预检（F5）：只读规划，返回冲突/缺失/空间报告；无取消语义
+  'models:transferPrecheck': vObj({
+    max: 20,
+    fields: {
+      ids: vArr({
+        required: true,
+        max: MAX_TRANSFER_IDS,
+        items: vStr({ max: 1000 }),
+      }),
+      targetRoot: vStr({ required: true, max: 1000 }),
+      mode: vStr({ required: true, max: 8 }),
+    },
+  }),
   // 自由标签（F-5）：整体覆写语义；逐项去重/截断规范化在 store-meta
   'models:setModelTags': vObj({
     fields: {

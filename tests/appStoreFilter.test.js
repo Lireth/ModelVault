@@ -682,3 +682,89 @@ describe('疑似损坏筛选（FEAT-01）', () => {
     expect(filteredModels.value).toHaveLength(3)
   })
 })
+
+describe('排序结果缓存失效边界（O12 热路径锁定）', () => {
+  /**
+   * 缓存复用是列表性能的关键路径（PERF-SORT）：命中时跳过 O(n log n) 的
+   * 中文 Collator 比较，但复用判定漏掉任一「会影响顺序」的输入都会让列表
+   * 陈旧。本组用可观测行为锁定判定的四条失效边界，避免后续新增排序键或
+   * 筛选条件时静默破坏正确性。
+   */
+  beforeEach(() => {
+    replaceModels([
+      makeModel('a', { name: 'A', rating: 1, size: 300, favorite: false }),
+      makeModel('b', { name: 'B', rating: 5, size: 100, favorite: true }),
+      makeModel('c', { name: 'C', rating: 3, size: 200, favorite: false }),
+    ])
+  })
+
+  it('排序键变化后立即反映到顺序（不命中旧缓存）', () => {
+    state.sortBy = 'name'
+    state.sortAsc = true
+    expect(filteredModels.value.map((m) => m.id)).toEqual(['a', 'b', 'c'])
+    // 按评分：固定语义（高分恒在前，不响应方向）
+    state.sortBy = 'rating'
+    expect(filteredModels.value.map((m) => m.id)).toEqual(['b', 'c', 'a'])
+    // 按大小：比较器恒为「大在前」，sortAsc=true 即默认
+    state.sortBy = 'size'
+    expect(filteredModels.value.map((m) => m.id)).toEqual(['a', 'c', 'b'])
+    // 方向翻转后顺序反转（可方向排序的键）
+    state.sortAsc = false
+    expect(filteredModels.value.map((m) => m.id)).toEqual(['b', 'c', 'a'])
+  })
+
+  it('模型对象整体替换且键值不变时顺序一致（复用路径不产生顺序漂移）', () => {
+    state.sortBy = 'size'
+    state.sortAsc = true
+    expect(filteredModels.value.map((m) => m.id)).toEqual(['a', 'c', 'b'])
+    // 模拟缩略图/封面回填：同 id、同排序键，但对象引用整体替换
+    replaceModels([
+      makeModel('a', { name: 'A', rating: 1, size: 300, alias: '新别名A' }),
+      makeModel('b', { name: 'B', rating: 5, size: 100, alias: '新别名B' }),
+      makeModel('c', { name: 'C', rating: 3, size: 200, alias: '新别名C' }),
+    ])
+    expect(filteredModels.value.map((m) => m.id)).toEqual(['a', 'c', 'b'])
+    // 物化的是当前数组的新对象（不是缓存里滞留的旧对象）
+    expect(filteredModels.value[0].alias).toBe('新别名A')
+  })
+
+  it('排序键值原地变化后顺序更新（标注改动覆盖缓存）', () => {
+    state.sortBy = 'rating'
+    state.sortAsc = true
+    expect(filteredModels.value.map((m) => m.id)).toEqual(['b', 'c', 'a'])
+    // 评分经覆盖映射生效：a 升到 5 分后与 b 并列，同分按名称
+    setMetaOverride('a', { rating: 5 })
+    expect(filteredModels.value.map((m) => m.id)).toEqual(['a', 'b', 'c'])
+  })
+
+  it('筛选集合变化后顺序与集合同步（搜索/分类组合）', () => {
+    replaceModels([
+      makeModel('a', { name: 'A', size: 300, alias: '赛博朋克' }),
+      makeModel('b', { name: 'B', size: 100, alias: '写实风格' }),
+      makeModel('c', { name: 'C', size: 200, alias: '水墨山水' }),
+    ])
+    state.sortBy = 'size'
+    state.sortAsc = true
+    expect(filteredModels.value.map((m) => m.id)).toEqual(['a', 'c', 'b'])
+    state.search = '写实'
+    expect(filteredModels.value.map((m) => m.id)).toEqual(['b'])
+    state.search = ''
+    expect(filteredModels.value.map((m) => m.id)).toEqual(['a', 'c', 'b'])
+  })
+
+  it('重复聚拢开关切换后集合与顺序按哈希分组（缓存按 duplicates 维度失效）', () => {
+    replaceModels([
+      makeModel('a', { name: 'A', size: 100, hash: 'h1' }),
+      makeModel('b', { name: 'B', size: 100, hash: 'h1' }),
+      makeModel('c', { name: 'C', size: 200, hash: 'h2' }),
+    ])
+    state.sortBy = 'name'
+    state.sortAsc = true
+    expect(filteredModels.value.map((m) => m.id)).toEqual(['a', 'b', 'c'])
+    // 仅重复项：唯一哈希的 c 不再命中；同组成员相邻
+    state.showDuplicatesOnly = true
+    expect(filteredModels.value.map((m) => m.id)).toEqual(['a', 'b'])
+    state.showDuplicatesOnly = false
+    expect(filteredModels.value.map((m) => m.id)).toEqual(['a', 'b', 'c'])
+  })
+})

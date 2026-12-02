@@ -64,9 +64,11 @@ export const IPC_ERROR_CODES = new Set(Object.values(IPC_ERROR))
  * 这些文案由主进程 helper/既有 handler 产出并被测试锁定；在 handler 逐步
  * 迁移为显式 `ipcError` 之前，由本表在边界统一归类。新增文案请优先在产出
  * 处返回显式 code，而不是继续扩张本表。
+ * 导出供对账测试使用（O11）：映射键必须在源码中仍被产出，否则改文案会让
+ * 该失败路径静默退化成 E_BUSINESS。
  * @type {Readonly<Record<string, string>>}
  */
-const EXACT_MESSAGE_CODES = Object.freeze({
+export const EXACT_MESSAGE_CODES = Object.freeze({
   无效的模型标识: IPC_ERROR.INVALID_ID,
   模型不在当前根目录内: IPC_ERROR.NOT_IN_ROOT,
   模型不在当前模型根目录内: IPC_ERROR.NOT_IN_ROOT,

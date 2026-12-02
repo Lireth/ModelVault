@@ -62,6 +62,10 @@ export const DEFAULT_SETTINGS = Object.freeze({
   // 智能视图（组合筛选收藏）：{id, name, search, typeFilter, subFilter,
   //   showFavoritesOnly, sortBy, sortAsc} 快照数组，侧栏一键切换
   savedViews: [],
+  // 自定义全局快捷键（F4）：动作键 → 绑定文本（如 { focusSearch: 'Ctrl+K' }）。
+  // 仅存与默认不同的覆盖项；解析/冲突校验见 shared/shortcuts.js，
+  // 非法或与其它动作冲突的条目在规范化阶段丢弃并回退默认
+  shortcutOverrides: Object.freeze({}),
 })
 
 /** 引导层设置键（随系统留存、不属于任何模型库），库层字段派生时排除 */

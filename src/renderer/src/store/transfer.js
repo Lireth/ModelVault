@@ -1,6 +1,7 @@
 import { computed, reactive } from 'vue'
 import { isLibraryBusy, state } from './state'
-import { toast } from './toast'
+import { confirmDialog, toast } from './toast'
+import { formatSize } from './format'
 import { errorMessage } from '../../../shared/error-text'
 
 /**
@@ -107,6 +108,32 @@ async function convergeAfterTransfer() {
 }
 
 /**
+ * 预检风险摘要（F5）：无风险返回空串（不打断用户）；有风险时返回一句可确认
+ * 的说明，覆盖「会被跳过 / 会失败 / 空间不足」三类后果。
+ * @param {{conflicts: any[], missing: any[], outside: any[], spaceOk: boolean,
+ *   totalBytes: number, freeBytes: number|null}} report 预检报告
+ */
+function describePrecheckRisks(report) {
+  const parts = []
+  if (report.conflicts.length > 0) {
+    parts.push(`${report.conflicts.length} 个在目标库已有同名文件（将被跳过）`)
+  }
+  if (report.missing.length > 0) {
+    parts.push(`${report.missing.length} 个源文件已不存在（将失败）`)
+  }
+  if (report.outside.length > 0) {
+    parts.push(`${report.outside.length} 个不在当前库内（将失败）`)
+  }
+  if (report.spaceOk === false) {
+    const need = formatSize(report.totalBytes)
+    const free =
+      report.freeBytes === null ? '未知' : formatSize(report.freeBytes)
+    parts.push(`目标盘空间不足（需 ${need}，可用 ${free}）`)
+  }
+  return parts.join('；')
+}
+
+/**
  * 确认传输到目标库：调主进程链路并汇总反馈，成功后整表重扫。
  * @param {string} targetRoot 目标库根目录（浮层选择）
  */
@@ -121,19 +148,38 @@ export async function confirmTransfer(targetRoot) {
     return
   }
   transferState.busy = true
-  // OPT-18：附带取消令牌，浮层取消按钮经 models:cancelOp 中止
-  const opId =
-    typeof crypto !== 'undefined' && crypto.randomUUID
-      ? crypto.randomUUID()
-      : `${Date.now()}-${Math.random()}`
-  activeTransferOpId = opId
-  transferState.progress = {
-    done: 0,
-    total: transferState.ids.length,
-    bytes: 0,
-    totalBytes: 0,
-  }
   try {
+    // F5 预检：确认前先把「会被跳过 / 会失败 / 空间不足」讲清楚，
+    // 仅在有风险时追加一次确认（无风险路径不增加任何交互）
+    const pre = await window.api.models.transferPrecheck({
+      ids: transferState.ids,
+      targetRoot,
+      mode: transferState.mode,
+    })
+    if (pre?.error) {
+      toast('error', pre.error)
+      return
+    }
+    const risks = describePrecheckRisks(pre)
+    if (risks) {
+      const verb = pre.mode === 'move' ? '移动' : '复制'
+      const proceed = await confirmDialog(
+        `跨库${verb} ${pre.total} 个模型：${risks}。是否继续？`,
+      )
+      if (!proceed) return
+    }
+    // OPT-18：附带取消令牌，浮层取消按钮经 models:cancelOp 中止
+    const opId =
+      typeof crypto !== 'undefined' && crypto.randomUUID
+        ? crypto.randomUUID()
+        : `${Date.now()}-${Math.random()}`
+    activeTransferOpId = opId
+    transferState.progress = {
+      done: 0,
+      total: transferState.ids.length,
+      bytes: 0,
+      totalBytes: 0,
+    }
     const res = await window.api.models.transferToLibrary(
       /**
        * @type {{ ids: string[], targetRoot: string, mode: string }}

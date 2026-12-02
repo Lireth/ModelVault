@@ -173,6 +173,25 @@ describe('App 全局快捷键（B-03）', () => {
     expect(event.defaultPrevented).toBe(false)
   })
 
+  it('自定义快捷键（F4）：改绑后新组合生效、旧组合让位', async () => {
+    const wrapper = await mountApp()
+    const searchInput = await setupGrid(wrapper)
+    const prevOverrides = state.settings.shortcutOverrides
+    state.settings.shortcutOverrides = { focusSearch: 'Ctrl+K' }
+    try {
+      // 旧组合不再属于该动作：既不聚焦搜索，也不阻止浏览器查找
+      const oldEvent = press('f', { ctrlKey: true })
+      expect(oldEvent.defaultPrevented).toBe(false)
+      expect(document.activeElement).not.toBe(searchInput)
+      // 新组合按注册表派发生效
+      const newEvent = press('k', { ctrlKey: true })
+      expect(newEvent.defaultPrevented).toBe(true)
+      expect(document.activeElement).toBe(searchInput)
+    } finally {
+      state.settings.shortcutOverrides = prevOverrides
+    }
+  })
+
   it('Esc 在无面板且有搜索词时清空搜索', async () => {
     const wrapper = await mountApp()
     await setupGrid(wrapper)

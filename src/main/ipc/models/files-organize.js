@@ -19,7 +19,10 @@ import {
   MAX_ORGANIZE_MOVES,
   MAX_TRANSFER_IDS,
 } from '../../../shared/ipc-schema'
-import { transferModelsToLibrary } from '../../services/library-transfer'
+import {
+  precheckTransfer,
+  transferModelsToLibrary,
+} from '../../services/library-transfer'
 import {
   withMaintenanceLock,
   wrapHandler,
@@ -202,6 +205,22 @@ export function registerMoveHandlers() {
       return transferModelsToLibrary({ ids, targetRoot, mode, signal })
     },
     { errorPrefix: '跨库传输失败' },
+  )
+
+  // 跨库传输预检（F5）：只读规划——目标库冲突/源缺失/空间不足在确认前告知，
+  // 硬性阻断与传输共用同一前置校验（预检通过即传输不会因前置条件失败）
+  wrapHandler(
+    'models:transferPrecheck',
+    async (event, { ids, targetRoot, mode } = {}) => {
+      if (!Array.isArray(ids) || ids.length === 0) {
+        return { error: '没有可传输的模型' }
+      }
+      if (ids.length > MAX_TRANSFER_IDS) {
+        return { error: `单次最多传输 ${MAX_TRANSFER_IDS} 个模型` }
+      }
+      return precheckTransfer({ ids, targetRoot, mode })
+    },
+    { errorPrefix: '跨库传输预检失败' },
   )
 
   // 一键移动文件（自动标签整理）：根目录创建 LoRA 文件夹及其下 7 个标签

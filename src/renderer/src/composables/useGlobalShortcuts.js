@@ -1,5 +1,6 @@
-import { onMounted, onUnmounted } from 'vue'
+import { computed, onMounted, onUnmounted } from 'vue'
 import { escStackDepth } from './useEscStack'
+import { resolveShortcutBindings } from '../../../shared/shortcuts'
 import {
   allFilteredSelected,
   batchDeleteModels,
@@ -25,10 +26,35 @@ import {
  * - 网格内焦点卡片快捷键（方向键导航 / F 收藏 / Delete 单卡删除）由 VirtualModelGrid 处理。
  * 输入控件内除 Ctrl+F 外不拦截，避免破坏文本编辑。
  *
+ * F4 可自定义：动作与绑定来自 shared/shortcuts 注册表（默认值 + 用户覆盖），
+ * 本文件只按解析后的绑定派发，不再比较键位字面量；Esc 保持固定语义
+ * （模态栈逐层退出），不参与自定义。
+ *
  * @param {import('vue').Ref<HTMLElement|null>} searchFieldEl 搜索框 DOM 引用（Ctrl+F 聚焦）
  * @param {() => void} clearSearch 清空搜索（Esc 逐层退出的最后一层）
  */
 export function useGlobalShortcuts(searchFieldEl, clearSearch) {
+  /** 当前生效绑定（随设置即时生效） */
+  const bindings = computed(() =>
+    resolveShortcutBindings(state.settings.shortcutOverrides),
+  )
+
+  /**
+   * 事件是否命中某动作的绑定（F4）：绑定要求的修饰键必须按住；绑定未要求的
+   * Shift/Alt 予以容忍——与改造前「按住 Shift 时 Ctrl+A 同样生效」一致，
+   * 自定义不应让快捷键变得更严格。Ctrl/Meta 必须精确匹配（绑定无 Ctrl 时
+   * 按住 Ctrl 不触发，避免误触浏览器组合键）。
+   * @param {import('../../../shared/shortcuts').ShortcutBinding|undefined} binding 绑定
+   * @param {{key: string, mod: boolean, shift: boolean, alt: boolean}} ctx 归一化按键
+   */
+  function hits(binding, ctx) {
+    if (!binding) return false
+    if (ctx.key !== binding.key) return false
+    if (ctx.mod !== binding.mod) return false
+    if (binding.shift && !ctx.shift) return false
+    if (binding.alt && !ctx.alt) return false
+    return true
+  }
   /**
    * 事件目标是否为可编辑控件（打字场景，除 Ctrl+F 外交由原生行为）
    * @param {KeyboardEvent} e 键盘事件
@@ -50,14 +76,15 @@ export function useGlobalShortcuts(searchFieldEl, clearSearch) {
   }
 
   /**
-   * Ctrl+F：只要网格区可用就聚焦搜索（输入态同样适用，便于随时跳转检索）。
-   * 命中按键即消费（即使当前不可动作），避免落到后续列表快捷键。
+   * 聚焦搜索（默认 Ctrl+F，可自定义）：只要网格区可用就聚焦搜索（输入态
+   * 同样适用，便于随时跳转检索）。命中绑定即消费（即使当前不可动作），
+   * 避免落到后续列表快捷键。
    * @param {KeyboardEvent} e 键盘事件
-   * @param {{key: string, ctrl: boolean}} ctx 归一化按键信息
+   * @param {{key: string, mod: boolean, shift: boolean, alt: boolean}} ctx 归一化按键信息
    * @returns {boolean} 是否已消费
    */
   function handleFocusSearch(e, ctx) {
-    if (!ctx.ctrl || ctx.key !== 'f') return false
+    if (!hits(bindings.value.focusSearch, ctx)) return false
     if (!isOverlayPanelOpen() && !state.scanning && state.folder) {
       const el = /** @type {any} */ (searchFieldEl.value)
       if (el) {
@@ -106,9 +133,9 @@ export function useGlobalShortcuts(searchFieldEl, clearSearch) {
 
   /**
    * 详情打开时：←/→ 序列导航（FEA-01，逐个审阅标注的核心工作流）；
-   * Ctrl+D 收藏当前模型；其余按键让位详情自有逻辑。
+   * 收藏当前模型（默认 Ctrl+D，可自定义）；其余按键让位详情自有逻辑。
    * @param {KeyboardEvent} e 键盘事件
-   * @param {{key: string, ctrl: boolean}} ctx 归一化按键信息
+   * @param {{key: string, mod: boolean, shift: boolean, alt: boolean}} ctx 归一化按键信息
    * @returns {boolean} 是否处于详情态（详情态下后续列表快捷键不再参与）
    */
   function handleDetailKeys(e, ctx) {
@@ -122,7 +149,7 @@ export function useGlobalShortcuts(searchFieldEl, clearSearch) {
     ) {
       e.preventDefault()
       openAdjacentDetail(e.key === 'ArrowRight' ? 1 : -1)
-    } else if (ctx.ctrl && ctx.key === 'd') {
+    } else if (hits(bindings.value.toggleFavorite, ctx)) {
       e.preventDefault()
       toggleFavorite(state.selectedId)
     }
@@ -130,26 +157,26 @@ export function useGlobalShortcuts(searchFieldEl, clearSearch) {
   }
 
   /**
-   * 列表态多选快捷键：Ctrl+A 全选 / Ctrl+D 批量收藏 /
-   * Delete 批量删除（自带确认层，不会直接删文件）。
+   * 列表态多选快捷键：全选 / 批量收藏 / 批量删除（绑定来自注册表，
+   * 默认 Ctrl+A / Ctrl+D / Delete；删除自带确认层，不会直接删文件）。
    * @param {KeyboardEvent} e 键盘事件
-   * @param {{key: string, ctrl: boolean}} ctx 归一化按键信息
+   * @param {{key: string, mod: boolean, shift: boolean, alt: boolean}} ctx 归一化按键信息
    */
   function handleListKeys(e, ctx) {
     const hasSelection =
       state.multiSelect.active && state.multiSelect.ids.length > 0
-    if (ctx.ctrl && ctx.key === 'a' && state.models.length > 0) {
+    if (hits(bindings.value.selectAll, ctx) && state.models.length > 0) {
       e.preventDefault()
       if (!state.multiSelect.active) toggleMultiSelectMode()
       if (!allFilteredSelected.value) toggleSelectAllFiltered()
       return
     }
-    if (ctx.ctrl && ctx.key === 'd' && hasSelection) {
+    if (hits(bindings.value.toggleFavorite, ctx) && hasSelection) {
       e.preventDefault()
       batchFavorite(true)
       return
     }
-    if (e.key === 'Delete' && hasSelection) {
+    if (hits(bindings.value.deleteSelected, ctx) && hasSelection) {
       e.preventDefault()
       batchDeleteModels()
     }
@@ -162,9 +189,11 @@ export function useGlobalShortcuts(searchFieldEl, clearSearch) {
   function onGlobalKeydown(e) {
     const ctx = {
       key: e.key.toLowerCase(),
-      ctrl: e.ctrlKey || e.metaKey,
+      mod: e.ctrlKey || e.metaKey,
+      shift: e.shiftKey,
+      alt: e.altKey,
     }
-    // 有序分发：Ctrl+F 在各态均优先；随后输入态/确认层/面板整键让位，
+    // 有序分发：搜索聚焦在各态均优先；随后输入态/确认层/面板整键让位，
     // 最后按详情态/列表态分流（详情态消费全部按键，不落到列表快捷键）
     if (handleFocusSearch(e, ctx)) return
     if (isEditableTarget(e) || state.confirm.visible || isOverlayPanelOpen())

@@ -35,6 +35,18 @@ export const SETTINGS_SCHEMAS = {
       sortBy: vStr({ max: 16 }),
       sortAsc: vBool(),
       scanExtensions: vArr({ max: 20, items: vStr({ max: 16 }) }),
+      // 自定义快捷键（F4）：动作键 → 绑定文本；格式与冲突由
+      // shared/shortcuts 规范化收口（此处只做长度/类型与未知键门禁）
+      shortcutOverrides: vObj({
+        max: 8,
+        loose: false,
+        fields: {
+          focusSearch: vStr({ max: 24 }),
+          selectAll: vStr({ max: 24 }),
+          toggleFavorite: vStr({ max: 24 }),
+          deleteSelected: vStr({ max: 24 }),
+        },
+      }),
       showSize: vBool(),
       showMtime: vBool(),
       showParams: vBool(),
