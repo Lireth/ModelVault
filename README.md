@@ -142,8 +142,6 @@ npm start
 | `npm run test:coverage`     | 运行单元测试并生成覆盖率报告（含防退化阈值门禁）                                                |
 | `npm run smoke`             | 启动 `out/` 编译产物冒烟检查（主窗口/页面加载/preload+IPC 往返/图片协议）                       |
 | `npm run bench`             | 渲染层性能基准（默认 10k 合成模型：筛选/搜索/排序/拼音；`--models=50000`、`--check`、`--json`） |
-| `npm run size:check`        | 编译产物体积基线检查（与 `scripts/size-baseline.json` 对比，超出允许增长即失败）                |
-| `npm run size:baseline`     | 更新产物体积基线（体积变化合理时执行并提交基线文件）                                            |
 | `npm run preview`           | 以生产构建产物启动应用预览                                                                      |
 | `npm run dist`              | 编译并打包单文件便携版 EXE 到 `dist/{version}/`                                                 |
 | `npm run dist:dir`          | 编译并生成免安装目录（快速验证打包结果）                                                        |
@@ -162,8 +160,7 @@ ModelVault/
 ├── build/                        # 打包资源：应用图标 icon.ico
 ├── image/                        # 软件界面截图（README 展示用）
 ├── .github/workflows/            # CI 质量门禁（ci.yml）+ 标签发布构建（release.yml）
-├── scripts/                      # 工具脚本（启动冒烟 smoke / 应用图标生成 / CSP 检查 /
-│                                 #   产物体积基线 size-check + size-baseline.json）
+├── scripts/                      # 工具脚本（启动冒烟 smoke / 应用图标生成 / CSP 检查）
 ├── src/
 │   ├── shared/                   # 主/渲染进程共享契约与常量（分类标签/扩展名/默认设置/
 │   │                             #   枚举/错误码/全局快捷键注册表；IPC 契约注册表按域拆分在 ipc-schema/，
@@ -252,7 +249,7 @@ wrapHandler('my:channel', async (event, payload) => {
 
 ### CI 与发版
 
-- `ci.yml`：push 到 main / PR 时运行质量门禁（Node 24 单腿：ESLint → Prettier → 类型检查 → 单元测试（含覆盖率门禁）→ 三端编译 → 产物完整性校验 → 产物体积基线 → 启动冒烟 → 覆盖率归档；`release.yml` 打包同为 Node 24，验证与出货构建口径统一）
+- `ci.yml`：push 到 main / PR 时运行质量门禁（Node 24 单腿：ESLint → Prettier → 类型检查 → 单元测试（含覆盖率门禁）→ 三端编译 → 产物完整性校验 → 启动冒烟 → 覆盖率归档；`release.yml` 打包同为 Node 24，验证与出货构建口径统一）
 - `release.yml`：推送 `v*` 标签触发 Windows 打包，自动创建 GitHub Release 并附加 EXE 与 SHA256 校验和（标签版本须与 `package.json` 一致，不一致构建提前失败）
 - **发版流程与版本号约定（A2）**：目标约定为 `v{major}.{minor}.{patch}` 语义化格式（如 `v0.8.0`）——更新 `package.json` 版本号并提交 → `git tag v0.8.0` → 推送标签即自动构建并创建 Release（默认标记为 Latest）；打包流程可在 Actions 页用 `workflow_dispatch` 输入版本号做不建 Release 的演练。**当前公测沿用 `Beta-{minor}` 遗留标签**（如 `Beta-0.8`）：不触发 `release.yml`，需本地 `npm run dist` 打包后手动创建 Pre-release 并上传 `ModelVault-{version}.exe` 与 `.sha256`。应用内更新只识别 v 前缀纯数字三段版本（V-06 安全设计），Beta 标签发布不会出现在应用内更新提示中；Latest 为遗留标签时会自动回查 Release 列表取最新合规版本，列表内也无合规版本则视为暂无更新
 - **定时依赖审计**：每周一 04:00 UTC 对 lockfile 执行依赖漏洞巡检（不跑完整门禁），填补 main 分支无推送时的 CVE 检测空白
