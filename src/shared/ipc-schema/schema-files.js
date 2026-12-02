@@ -18,6 +18,16 @@ export const FILES_SCHEMAS = {
     fields: { id: ID, disabled: vBool() },
   }),
   'models:moveModelTo': vObj({ fields: { id: ID } }),
+  // F2：发送到绘画工具目录（只复制模型 + 同名 sidecar，不移动/不删除）
+  'models:sendToToolDir': vObj({
+    fields: {
+      ids: vArr({
+        required: true,
+        max: MAX_ORGANIZE_MOVES,
+        items: vStr({ max: 2000 }),
+      }),
+    },
+  }),
   'models:organizeByTags': vObj({
     fields: {
       moves: vArr({

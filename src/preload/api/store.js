@@ -22,6 +22,11 @@ export const storeModelApi = {
   /** 弹出目录选择框，返回所选目录或 null */
   chooseFolder: () => invokeValidated('models:chooseFolder'),
   /**
+   * 弹出目录选择框设置「绘画工具目录」（F2，WebUI/ComfyUI 模型目录）：
+   * 返回所选目录或 null（取消）；确认后主进程写入引导层设置
+   */
+  chooseToolDir: () => invokeValidated('models:chooseToolDir'),
+  /**
    * 跨库存储总览（FN-01）：只读汇总各库索引/元数据，
    * 返回 { overview, warnings } 或 { error }
    */

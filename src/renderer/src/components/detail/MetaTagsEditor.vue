@@ -5,8 +5,13 @@ import {
   removeModelTag,
   selectedModel,
   subCategoryInfo,
+  tagCounts,
   tagsForType,
 } from '../../store/appStore'
+import {
+  MAX_TAG_SUGGESTIONS,
+  suggestTags,
+} from '../../../../shared/tag-suggest'
 
 /**
  * 详情表单列「命名与标签」区（OPT-01 自 MetaForm.vue 按域拆出）：
@@ -56,6 +61,50 @@ async function removeTag(tag) {
 function onTagEnter(e) {
   if (e?.isComposing) return
   addTag()
+}
+
+/* ---------------- 标签建议（F3 启发式，候选即确认） ---------------- */
+
+/** 库内标签池（标签 → 使用次数）：建议只从已有词表中选，避免产生一次性标签 */
+const tagPool = computed(() =>
+  [...tagCounts.value.entries()].map(([tag, count]) => ({ tag, count })),
+)
+
+/** 模型所在目录名（建议语料之一） */
+const dirName = computed(() => {
+  const id = selectedModel.value?.id || ''
+  const parts = id.split(/[\\/]/).filter(Boolean)
+  return parts.length >= 2 ? parts[parts.length - 2] : ''
+})
+
+/**
+ * 建议候选：只在详情页（选中模型）计算，且不包含已打在模型上的标签。
+ * 点击即按既有 addModelTag 意图队列写入，不自动批量应用。
+ */
+const suggestions = computed(() => {
+  const model = selectedModel.value
+  if (!model) return []
+  return suggestTags(
+    {
+      name: model.name,
+      alias: model.alias,
+      triggerWords: model.triggerWords,
+      dirName: dirName.value,
+      tags: model.tags || [],
+    },
+    tagPool.value,
+    { limit: MAX_TAG_SUGGESTIONS },
+  )
+})
+
+/**
+ * 应用一条建议标签
+ * @param {string} tag 标签
+ */
+async function applySuggestion(tag) {
+  const model = selectedModel.value
+  if (!model) return
+  await addModelTag(model.id, tag)
 }
 </script>
 
@@ -116,6 +165,20 @@ function onTagEnter(e) {
     二级分类未分配（可在文件所在文件夹按标签命名自动匹配，或使用批量栏「Civitai
     分配标签」，仅 LoRA）
   </span>
+  <!-- 标签建议（F3）：从库内已有标签中按名称/触发词/目录名启发式推荐，点击即添加 -->
+  <div v-if="suggestions.length" class="tag-suggest">
+    <span class="suggest-label">建议标签</span>
+    <button
+      v-for="s in suggestions"
+      :key="s.tag"
+      type="button"
+      class="suggest-chip"
+      :title="`${s.reason} · 库内 ${s.count} 个模型使用（点击添加）`"
+      @click="applySuggestion(s.tag)"
+    >
+      + {{ s.tag }}
+    </button>
+  </div>
 </template>
 
 <style scoped>
@@ -229,5 +292,36 @@ function onTagEnter(e) {
 .subcat-hint {
   font-size: 11px;
   color: var(--text-muted);
+}
+
+/* ---------- 标签建议（F3） ---------- */
+.tag-suggest {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.suggest-label {
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.suggest-chip {
+  border: 1px dashed var(--glass-border);
+  border-radius: var(--radius-full);
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+  font-size: var(--font-xs);
+  padding: 3px 10px;
+  transition:
+    border-color var(--dur-fast) var(--ease-out),
+    color var(--dur-fast) var(--ease-out);
+}
+
+.suggest-chip:hover {
+  border-color: var(--accent);
+  color: var(--accent);
 }
 </style>

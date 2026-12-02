@@ -4,13 +4,14 @@ import {
   importModels,
   NSFW_BLUR_OPTIONS,
   revealModel,
+  saveSettings,
   state,
 } from '../../store/appStore'
 
 /**
  * 设置页「通用」板块（OPT-01 自 SettingsPage.vue 按域拆出）：
- * 模型文件夹打开/更改、外部模型导入（复制/移动入台）、自动扫描/
- * 自动重扫/Civitai 识别三个开关与 NSFW 模糊样式选择。
+ * 模型文件夹打开/更改、外部模型导入（复制/移动入台）、绘画工具目录（F2）、
+ * 自动扫描/自动重扫/Civitai 识别三个开关与 NSFW 模糊样式选择。
  * 表单本地副本由 SettingsPage 持有并经 form prop 下发（v-model 直接
  * 写入 reactive 对象，保存编排仍在 SettingsPage.onSave）。
  */
@@ -19,6 +20,24 @@ defineProps({
   /** 设置表单本地副本（SettingsPage 的 useSettingsForm 产物，reactive 对象） */
   form: { type: Object, required: true },
 })
+
+const emit = defineEmits(['refill'])
+
+/**
+ * 选择绘画工具目录（F2）：主进程弹目录对话框并写入引导层设置，
+ * 完成后请父组件重填表单（脏检测基线同步，不显示假「未保存」）
+ */
+async function onChooseToolDir() {
+  const dir = await window.api.models.chooseToolDir()
+  if (typeof dir !== 'string' || !dir) return
+  emit('refill')
+}
+
+/** 清除绘画工具目录配置（详情页「发送到工具目录」入口随之隐藏） */
+async function onClearToolDir() {
+  const ok = await saveSettings({ toolDir: '' })
+  if (ok) emit('refill')
+}
 
 /** 网络代理模式展示项（O6）：key 与 shared/app-enums.PROXY_MODE_KEYS 同源 */
 const PROXY_MODE_OPTIONS = [
@@ -62,6 +81,27 @@ async function onImportModels(mode) {
           @click="onChangeFolder"
         >
           更改文件夹
+        </button>
+      </div>
+    </div>
+
+    <!-- F2 绘画工具目录：详情页「发送到工具目录」的复制目标（机器级设置） -->
+    <div class="setting-row">
+      <div class="setting-info">
+        <span class="setting-title">绘画工具目录</span>
+        <span class="setting-desc"
+          >WebUI / ComfyUI 的模型目录。详情页「发送到工具目录」把模型与同名
+          sidecar（说明/预览图）复制到这里，只复制不移动、同名不覆盖；该配置随系统
+          留存，不随模型库迁移</span
+        >
+        <span class="setting-desc">{{ form.toolDir || '尚未选择' }}</span>
+      </div>
+      <div class="setting-actions">
+        <button class="btn" :disabled="!form.toolDir" @click="onClearToolDir">
+          清除
+        </button>
+        <button class="btn btn-primary" @click="onChooseToolDir">
+          选择目录…
         </button>
       </div>
     </div>

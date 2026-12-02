@@ -59,6 +59,16 @@ export function makeApiMock() {
       organizeByTags: vi.fn(),
       civitaiImportImages: vi.fn(),
       transferToLibrary: vi.fn(),
+      // F2：发送到绘画工具目录（默认成功 0 项）与目录选择
+      sendToToolDir: vi.fn(() =>
+        Promise.resolve({
+          copied: 0,
+          toolDir: 'D:\\tools',
+          skipped: [],
+          failed: [],
+        }),
+      ),
+      chooseToolDir: vi.fn(() => Promise.resolve(null)),
       // F5：跨库传输预检（默认干净报告 = 无冲突/无缺失/空间充足）
       transferPrecheck: vi.fn(() =>
         Promise.resolve({

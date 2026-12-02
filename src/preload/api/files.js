@@ -44,4 +44,11 @@ export const filesModelApi = {
    */
   organizeByTags: (payload) =>
     invokeValidated('models:organizeByTags', payload),
+  /**
+   * 发送模型到绘画工具目录（F2）：按文件名扁平复制模型与同名 sidecar
+   * （.txt / .civitai.info / 预览图）到设置页配置的工具目录；只复制不移动，
+   * 目标同名文件跳过。返回 { copied, toolDir, skipped, failed } 或 { error }
+   * @param {string[]} ids 当前库内模型绝对路径
+   */
+  sendToToolDir: (ids) => invokeValidated('models:sendToToolDir', { ids }),
 }

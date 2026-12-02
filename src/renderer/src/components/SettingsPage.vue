@@ -198,7 +198,7 @@ async function onSave() {
       @scroll="hideDescTip"
     >
       <!-- 通用（OPT-01 拆分：settings/SettingsGeneral.vue） -->
-      <SettingsGeneral :form="form" />
+      <SettingsGeneral :form="form" @refill="fillForm" />
 
       <!-- 扫描（OPT-01 拆分：settings/SettingsScan.vue） -->
       <SettingsScan :form="form" />

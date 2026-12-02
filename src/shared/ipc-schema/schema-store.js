@@ -12,6 +12,8 @@ export const STORE_SCHEMAS = {
   // OPT-PAYLOAD：单模型详情按需拉取（列表通道瘦身后的补全通道）
   'models:getDetail': vObj({ fields: { id: ID } }),
   'models:chooseFolder': vVoid(),
+  // F2：选择绘画工具目录（原生目录对话框，确认后写入引导层设置）
+  'models:chooseToolDir': vVoid(),
   // FN-01：跨库存储总览（只读聚合，无渲染层入参）
   'models:crossLibraryOverview': vVoid(),
 }
