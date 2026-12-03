@@ -1,4 +1,4 @@
-import { watch } from 'vue'
+import { ref, watch } from 'vue'
 import { state, SUB_MAP } from '../state'
 import { getPinyinSearchText, pinyinReady } from '../pinyin'
 
@@ -6,6 +6,10 @@ import { getPinyinSearchText, pinyinReady } from '../pinyin'
  * 搜索域构建与拼音预构建（O6 自 filter.js 拆出）：
  * 合并搜索域缓存（WeakMap 按模型对象引用记忆化）、拼音域缓存与空闲
  * 分片预构建调度、关键词/模糊子序列命中判定。
+ *
+ * PERF-PINYIN：大库冷查询不再在渲染帧内同步生成全库拼音域——首帧只用
+ * 已建成的缓存判定，剩余模型交给 setTimeout 分片补全；构建进度经响应式
+ * 版本号驱动过滤派生重算，匹配结果渐进补全，避免同步长任务。
  */
 
 /**
@@ -28,6 +32,35 @@ const pinyinHaystackCache = new WeakMap()
 const PINYIN_PREBUILD_BATCH_MAX = 100
 /** 拼音域预构建单次时间预算（ms）：空闲回调内不长时间占用主线程 */
 const PINYIN_PREBUILD_BUDGET_MS = 6
+
+/* ---------------- 大库冷查询的分片构建（PERF-PINYIN） ---------------- */
+// 查询热路径不再同步生成全库拼音域——库规模超过同步兜底上限时，首帧只用
+// 已建成的缓存判定，剩余模型由 setTimeout 分片推进（比空闲预构建更积极），
+// 每片之间让出事件循环；版本号按节流递增，驱动过滤派生重算补全结果。
+/** 查询路径同步兜底上限（含）：不超过该规模时总成本有上界，保持即时结果 */
+const PINYIN_SYNC_MAX_MODELS = 400
+/** 查询等待期间单片时间预算（ms）与单批上限 */
+const PINYIN_URGENT_BUDGET_MS = 12
+const PINYIN_URGENT_BATCH_MAX = 600
+/** 构建版本最小递增间隔（ms）：避免每片都触发全量重过滤与重排 */
+const PINYIN_VERSION_INTERVAL_MS = 200
+/** 当前环境是否可异步调度（决定大库冷查询能否分片补全） */
+const CAN_SCHEDULE_ASYNC = typeof setTimeout === 'function'
+
+/** 拼音索引构建版本（异步分片推进时递增：过滤派生据此重算补全结果） */
+const pinyinIndexVersion = ref(0)
+/** 版本最近一次递增时刻（节流判定用） */
+let pinyinVersionAt = 0
+
+/**
+ * 查询触发的分片构建状态（generation 使列表替换/引擎重置后的旧回调作废）
+ * @type {ReturnType<typeof setTimeout> | null}
+ */
+let pinyinUrgentTimer = null
+let pinyinUrgentGeneration = 0
+/** @type {Array<Record<string, any>>|null} */
+let pinyinUrgentList = null
+let pinyinUrgentCursor = 0
 
 /**
  * 模型的可搜索文本片段（普通搜索域与拼音域共用同一来源，顺序/字段一致）。
@@ -76,6 +109,8 @@ function searchHaystack(m) {
 /**
  * 构建并缓存模型的拼音搜索域（FEAT-07）：仅在拼音引擎就绪且模型含中文时
  * 生成；引擎未就绪不写缓存，加载完成后的下一次过滤会自然重建。
+ * 同步构建入口：供空闲/查询分片预构建与小库查询兜底使用；大库查询热路径
+ * 改走 pinyinHaystackForQuery，避免渲染帧内同步生成全库。
  * @param {Record<string, any>} m 模型对象
  * @returns {string} 全拼+首字母搜索域；不可用时为空串
  */
@@ -89,15 +124,64 @@ function pinyinHaystack(m) {
 }
 
 /**
+ * 查询路径的拼音域读取（PERF-PINYIN）：
+ * - 已缓存直接返回，与旧实现零差异；
+ * - 延迟补全模式（deferPinyin=true）下，未建成的模型首帧按未命中处理，
+ *   绝不在渲染帧内同步生成拼音域，构建由 preparePinyinSearch 登记；
+ * - 其余情况同步生成（小库/外部调用方的既有语义）。
+ * @param {Record<string, any>} m 模型对象
+ * @param {boolean} deferPinyin 是否处于大库冷缓存延迟补全模式
+ * @returns {string} 已建成的拼音搜索域；尚未建成时为空串
+ */
+function pinyinHaystackForQuery(m, deferPinyin) {
+  // 延迟补全模式：引擎就绪与调度能力已由 preparePinyinSearch 判定，未建成
+  // 即首帧跳过（逐模型只做一次缓存查询，不读取响应式状态）
+  if (deferPinyin) {
+    const cached = pinyinHaystackCache.get(m)
+    return cached === undefined ? '' : cached
+  }
+  if (!pinyinReady.value) return ''
+  const hay = pinyinHaystackCache.get(m)
+  if (hay !== undefined) return hay
+  return pinyinHaystack(m)
+}
+
+/**
+ * 过滤派生在进入关键词循环前调用一次（PERF-PINYIN）：
+ * - 登记 pinyinIndexVersion 依赖，使分片补全后结果自动重算；
+ * - 大库冷缓存时登记分片构建；逐模型成本因此只剩缓存查询，不再重复读取
+ *   响应式状态与做调度检查。
+ * @param {string} keyword 小写查询文本
+ * @returns {boolean} 是否处于「大库冷缓存延迟补全」模式：true 时未建成的
+ *   拼音域首帧按未命中处理（结果由分片补全后重算）；false 表示小库同步
+ *   生成或不涉及拼音，保持即时结果
+ */
+export function preparePinyinSearch(keyword) {
+  if (!pinyinReady.value || !LATIN_QUERY_RE.test(keyword)) return false
+  const list = state.models
+  if (
+    !Array.isArray(list) ||
+    list.length <= PINYIN_SYNC_MAX_MODELS ||
+    !CAN_SCHEDULE_ASYNC
+  ) {
+    return false
+  }
+  // 读取版本号：分片推进后过滤派生自动重算（结果由部分补全为完整）
+  void pinyinIndexVersion.value
+  if (pinyinUrgentTimer === null) requestUrgentPinyinBuild()
+  return true
+}
+
+/**
  * 增量预构建拼音搜索域（O2）：从 start 起最多处理 max 个未缓存模型，
  * 或达到时间预算后返回下一次起点。已缓存对象直接跳过（WeakMap 按对象
  * 引用失效，模型对象整体替换后自然视为未缓存）。
  *
  * 分片而非一次性遍历：pinyin-pro 对每个模型要生成全拼与首字母两段文本，
- * 万级库一次跑完会在渲染线程形成数十毫秒级长任务。调用方（空闲调度器）
- * 在 requestIdleCallback 内逐片推进，搜索过滤热路径只读缓存；若用户在
- * 预构建完成前发起查询，pinyinHaystack 仍按原有懒计算兜底，结果正确性
- * 不依赖预构建进度。
+ * 万级库一次跑完会在渲染线程形成数十毫秒级长任务。空闲调度器在
+ * requestIdleCallback 内逐片推进；大库冷查询由查询侧调度器以 setTimeout
+ * 分片补全。两条路径都只写缓存，过滤热路径只读缓存或首帧轻量跳过，
+ * 结果正确性不依赖预构建进度（补全后经版本号触发重算）。
  * @param {Array<Record<string, any>>} models 模型列表
  * @param {{start?: number, max?: number, budgetMs?: number}} [options]
  *   start 起始下标；max 本次最多新建数；budgetMs 单次时间预算
@@ -140,6 +224,72 @@ export function prebuildPinyinSearchIndex(models, options = {}) {
   return { next: cursor, built, done: cursor >= list.length }
 }
 
+/** 递增构建版本（驱动过滤派生重算补全结果） */
+function bumpPinyinIndexVersion() {
+  pinyinVersionAt = Date.now()
+  pinyinIndexVersion.value += 1
+}
+
+/** 取消查询触发的分片构建并作废旧代际（在途定时器不会再推进） */
+function cancelUrgentPinyinBuild() {
+  pinyinUrgentGeneration += 1
+  if (pinyinUrgentTimer !== null) {
+    clearTimeout(pinyinUrgentTimer)
+    pinyinUrgentTimer = null
+  }
+  pinyinUrgentList = null
+  pinyinUrgentCursor = 0
+}
+
+/**
+ * 安排下一片查询触发的拼音构建：单片在 setTimeout 中执行，片间让出事件
+ * 循环（渲染、输入与滚动不被长任务阻塞）；未完成则续排，每片结束后按
+ * 节流递增版本号，让过滤派生渐进补全结果。
+ */
+function scheduleUrgentPinyinBuild() {
+  if (pinyinUrgentTimer !== null) return
+  if (!CAN_SCHEDULE_ASYNC) return
+  const generation = pinyinUrgentGeneration
+  pinyinUrgentTimer = setTimeout(() => {
+    pinyinUrgentTimer = null
+    if (generation !== pinyinUrgentGeneration || !pinyinReady.value) return
+    const list = pinyinUrgentList
+    // 列表已被替换：旧列表不再推进（新列表由下一次查询重新登记）
+    if (!list || list !== state.models) return
+    const result = prebuildPinyinSearchIndex(list, {
+      start: pinyinUrgentCursor,
+      max: PINYIN_URGENT_BATCH_MAX,
+      budgetMs: PINYIN_URGENT_BUDGET_MS,
+    })
+    pinyinUrgentCursor = result.next
+    if (result.done) {
+      pinyinUrgentList = null
+      bumpPinyinIndexVersion()
+      return
+    }
+    if (Date.now() - pinyinVersionAt >= PINYIN_VERSION_INTERVAL_MS) {
+      bumpPinyinIndexVersion()
+    }
+    scheduleUrgentPinyinBuild()
+  }, 0)
+}
+
+/**
+ * 登记一次「查询等待拼音索引」：列表变化时重置进度后从新列表头部推进。
+ * 仅登记与调度，不在调用帧内生成拼音域。
+ */
+function requestUrgentPinyinBuild() {
+  if (!pinyinReady.value) return
+  const list = state.models
+  if (!Array.isArray(list) || list.length === 0) return
+  if (pinyinUrgentList !== list) {
+    cancelUrgentPinyinBuild()
+    pinyinUrgentList = list
+    pinyinUrgentCursor = 0
+  }
+  scheduleUrgentPinyinBuild()
+}
+
 /**
  * 空闲预构建调度状态（O2）：同一时刻只推进一个模型列表。
  * - generation：列表替换/引擎重置时递增，旧空闲回调据此作废；
@@ -175,9 +325,13 @@ function cancelPinyinPrebuild() {
  * @param {Array<Record<string, any>>} [list] 模型列表（默认当前全局列表）
  */
 function schedulePinyinPrebuild(list = state.models) {
+  // 查询触发的分片构建只对原列表有效：列表已替换（切库/重扫）时作废旧进度，
+  // 已按新列表登记（引用一致）的构建则保留，避免与查询调度互相取消
+  if (pinyinUrgentList && pinyinUrgentList !== list) cancelUrgentPinyinBuild()
   // 引擎未就绪/空库：作废可能残留的旧列表进度（切库、离线清空）
   if (!pinyinReady.value || !Array.isArray(list) || list.length === 0) {
     cancelPinyinPrebuild()
+    cancelUrgentPinyinBuild()
     return
   }
   if (typeof requestIdleCallback !== 'function') {
@@ -263,14 +417,19 @@ function keywordMatches(hay, keyword) {
 /**
  * 模型自由文本命中（FEAT-07）：普通搜索域优先；仅当查询含拉丁字母且
  * 普通域未命中时，再尝试拼音全拼/首字母域（引擎未就绪时自动降级）。
+ * PERF-PINYIN：调用方须在关键词循环前调用一次 preparePinyinSearch，并
+ * 把其返回值作为 deferPinyin 传入——大库冷缓存下未建成的拼音域首帧按
+ * 未命中处理，分片补全后由版本号触发重算，避免渲染帧内同步遍历全库。
  * @param {Record<string, any>} m 模型对象
  * @param {string} keyword 小写查询文本
+ * @param {boolean} [deferPinyin] 是否为「大库冷缓存延迟补全」模式
  * @returns {boolean}
  */
-export function keywordHit(m, keyword) {
+export function keywordHit(m, keyword, deferPinyin = false) {
   if (keywordMatches(searchHaystack(m), keyword)) return true
-  if (!LATIN_QUERY_RE.test(keyword)) return false
-  const py = pinyinHaystack(m)
+  // 延迟补全模式由 preparePinyinSearch 保证 keyword 含拉丁字母，免逐模型重测
+  if (!deferPinyin && !LATIN_QUERY_RE.test(keyword)) return false
+  const py = pinyinHaystackForQuery(m, deferPinyin)
   return py !== '' && keywordMatches(py, keyword)
 }
 
@@ -281,7 +440,12 @@ export function keywordHit(m, keyword) {
  */
 watch(pinyinReady, (ready) => {
   if (ready) schedulePinyinPrebuild(state.models)
-  else cancelPinyinPrebuild()
+  else {
+    cancelPinyinPrebuild()
+    // 引擎重置（加载失败）：查询触发的分片构建一并作废，待引擎重新就绪后由
+    // 下一次查询重新登记
+    cancelUrgentPinyinBuild()
+  }
 })
 watch(
   () => state.models,

@@ -8,7 +8,7 @@ import {
 } from '../state'
 import { normalizeBaseModel } from '../../../../shared/model-categories'
 import { matchSearchFilters, parseSearchQuery } from '../search-query'
-import { keywordHit } from './search'
+import { keywordHit, preparePinyinSearch } from './search'
 import { visibleModels, duplicateIdSet } from './visibility'
 import { buildSortOrder, sortKeyOf } from './sorting'
 
@@ -40,6 +40,9 @@ const filteredUnsorted = computed(() => {
   // 既有「合并搜索域子串包含」语义。token 命中判定不依赖搜索域 haystack
   const { text, filters } = parseSearchQuery(state.search)
   const keyword = text.toLowerCase()
+  // PERF-PINYIN：大库冷缓存的拼音索引依赖与分片构建调度每次过滤只登记一次；
+  // 返回值决定本次评估对未建成拼音域是否首帧轻量跳过（补全后自动重算）
+  const pinyinDeferred = keyword ? preparePinyinSearch(keyword) : false
   const hasFilters = filters.length > 0
   const {
     typeFilter,
@@ -84,7 +87,7 @@ const filteredUnsorted = computed(() => {
     }
     if (showFavoritesOnly && !effectiveFavorite(m)) continue
     if (dupes && !dupes.has(m.id)) continue
-    if (keyword && !keywordHit(m, keyword)) continue
+    if (keyword && !keywordHit(m, keyword, pinyinDeferred)) continue
     if (
       hasFilters &&
       !matchSearchFilters(
