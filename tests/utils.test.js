@@ -10,6 +10,7 @@ import {
   sameResolvedPathIgnoreCase,
   sanitizeLogText,
   waitForProcessExit,
+  createTaskQueue,
 } from '../src/main/utils'
 
 /**
@@ -18,6 +19,70 @@ import {
  * 可控的 window.open）与 updater 的下载页地址均经此校验：仅放行
  * https + 域名白名单，防止渲染层可控/上游 API 异常把用户引向任意站点。
  */
+
+describe('createTaskQueue（PERF-QUEUE 大队列出队）', () => {
+  it('FIFO 出入队、length/peek 与空队列行为', () => {
+    const queue = createTaskQueue()
+    expect(queue.length).toBe(0)
+    expect(queue.shift()).toBeUndefined()
+    expect(queue.peek()).toBeUndefined()
+    queue.push('a')
+    queue.push('b')
+    expect(queue.length).toBe(2)
+    expect(queue.peek()).toBe('a')
+    expect(queue.shift()).toBe('a')
+    expect(queue.shift()).toBe('b')
+    expect(queue.length).toBe(0)
+    expect(queue.shift()).toBeUndefined()
+  })
+
+  it('unshift 插队优先于已排队任务，消费后仍保持顺序', () => {
+    const queue = createTaskQueue()
+    queue.push('b0')
+    queue.push('b1')
+    // 先消费一项推进 head，再插队：验证空位复用不破坏顺序
+    expect(queue.shift()).toBe('b0')
+    queue.unshift('hot')
+    queue.push('b2')
+    expect([queue.shift(), queue.shift(), queue.shift()]).toEqual([
+      'hot',
+      'b1',
+      'b2',
+    ])
+  })
+
+  it('removeFirst/removeWhere 保持其余任务相对顺序并同步 length', () => {
+    const queue = createTaskQueue()
+    for (const id of ['a', 'b', 'c', 'd']) queue.push(id)
+    expect(queue.removeFirst((item) => item === 'c')).toBe(true)
+    expect(queue.removeFirst((item) => item === 'missing')).toBe(false)
+    queue.removeWhere((item) => item === 'a' || item === 'd')
+    expect(queue.length).toBe(1)
+    expect(queue.shift()).toBe('b')
+    expect(queue.shift()).toBeUndefined()
+  })
+
+  it('大量出队触发压缩后顺序不变（head 回收正确）', () => {
+    const queue = createTaskQueue()
+    for (let i = 0; i < 10; i += 1) queue.push(i)
+    const drained = []
+    for (let i = 0; i < 5; i += 1) drained.push(queue.shift())
+    for (let i = 10; i < 15; i += 1) queue.push(i)
+    while (queue.length > 0) drained.push(queue.shift())
+    expect(drained).toEqual([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14])
+  })
+
+  it('clear 清空全部任务并复位长度', () => {
+    const queue = createTaskQueue()
+    queue.push(1)
+    queue.push(2)
+    queue.clear()
+    expect(queue.length).toBe(0)
+    expect(queue.shift()).toBeUndefined()
+    queue.push(3)
+    expect(queue.peek()).toBe(3)
+  })
+})
 
 describe('isAllowedExternalUrl（B3 外链白名单）', () => {
   it('放行白名单域名的 https 地址', () => {

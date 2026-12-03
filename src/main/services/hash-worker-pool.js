@@ -1,6 +1,6 @@
 import { Worker } from 'node:worker_threads'
 import logger from '../logger'
-import { unrefTimeout, backoffMs } from '../utils'
+import { unrefTimeout, backoffMs, createTaskQueue } from '../utils'
 import { errorMessage } from '../../shared/error-text'
 
 /**
@@ -206,11 +206,13 @@ let crashStreak = 0
  * - foreground：详情页/识别/预热 priority 任务，优先出队；
  * - background：批量预热等后台任务，让路于前台。
  * 优先级只影响取队顺序；并行度由槽位数决定。
+ * PERF-QUEUE：head 下标队列，大队列出队不移动剩余元素（原 Array.shift
+ * 在数万条 backlog 下为 O(n²) 元素移动）。
  */
-/** @type {HashPoolTask[]} */
-const foregroundQueue = []
-/** @type {HashPoolTask[]} */
-const backgroundQueue = []
+/** @type {import('../utils/queue').TaskQueue<HashPoolTask>} */
+const foregroundQueue = createTaskQueue()
+/** @type {import('../utils/queue').TaskQueue<HashPoolTask>} */
+const backgroundQueue = createTaskQueue()
 
 /** 构造“后台任务已让路”错误（仅线程池内部使用） */
 function preemptedError() {
@@ -444,11 +446,7 @@ function enqueueTask(task) {
  */
 function dequeueTask(task) {
   for (const queue of [foregroundQueue, backgroundQueue]) {
-    const idx = queue.indexOf(task)
-    if (idx >= 0) {
-      queue.splice(idx, 1)
-      return true
-    }
+    if (queue.removeFirst((item) => item === task)) return true
   }
   return false
 }

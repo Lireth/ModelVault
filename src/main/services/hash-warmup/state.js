@@ -1,3 +1,5 @@
+import { createTaskQueue } from '../../utils/queue'
+
 /**
  * 哈希预热服务的跨模块共享状态（O8 自 hash-warmup.js 拆出，叶子模块）：
  * 预热队列、体积索引、失败负缓存与调度标量集中于此，warmup 是进程内
@@ -34,10 +36,11 @@ export const HASH_FAIL_RETRY_BASE_MS = 5 * 60 * 1000
 
 export const warmup = {
   /**
-   * 待预热队列（FIFO；优先任务 unshift 插队）
-   * @type {WarmupTask[]}
+   * 待预热队列（FIFO；优先任务 unshift 插队）。
+   * PERF-QUEUE：head 下标队列，大队列出队不移动剩余元素
+   * @type {import('../../utils/queue').TaskQueue<WarmupTask>}
    */
-  queue: [],
+  queue: createTaskQueue(),
   /** 队列去重集合（与 queue 同步维护） */
   queued: new Set(),
   /** 进行中的哈希任务：id -> { mtimeMs, promise }（供识别链路共享复用） */

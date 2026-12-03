@@ -94,7 +94,7 @@ export function setHashWarmupConcurrency(n) {
  */
 async function resolveEffectiveLanes() {
   if (warmupConcurrency !== AUTO_WARMUP_CONCURRENCY) return warmupConcurrency
-  const head = warmup.queue[0]
+  const head = warmup.queue.peek()
   if (!head) return MIN_WARMUP_CONCURRENCY
   const resolved = await resolveAdaptiveHashConcurrency(
     head.id,
@@ -120,12 +120,13 @@ function normalizeMode(mode) {
  * 已在计算的单个文件不中断（与扫描暂停语义一致）。
  */
 function dropQueuedBackground() {
-  for (let i = warmup.queue.length - 1; i >= 0; i--) {
-    // 循环边界保证 i < queue.length，索引必命中（类型 cast，运行时零改动）
-    if (/** @type {WarmupTask} */ (warmup.queue[i]).force) continue
-    warmup.queued.delete(/** @type {WarmupTask} */ (warmup.queue[i]).id)
-    warmup.queue.splice(i, 1)
-  }
+  // PERF-QUEUE：head 下标队列的批量移除走 removeWhere（一次性重建存活集），
+  // 语义与旧实现的逆序 splice 一致：仅保留 force 任务及其相对顺序
+  warmup.queue.removeWhere((task) => {
+    if (task.force) return false
+    warmup.queued.delete(task.id)
+    return true
+  })
 }
 
 /**
@@ -140,9 +141,7 @@ export function pushQueue(id, force, mode) {
     // priority 请求对已在队任务升级为 force 并移至队首：批量预热先入队的
     // 后台位不得让详情页预取排在整条队列之后；返回 true 让调用方立即调度
     if (!force) return false
-    const index = warmup.queue.findIndex((task) => task.id === id)
-    if (index === -1) return false
-    warmup.queue.splice(index, 1)
+    if (!warmup.queue.removeFirst((task) => task.id === id)) return false
     warmup.queue.unshift({ id, force: true, mode: 'full' })
     return true
   }
@@ -417,7 +416,7 @@ export async function whenWarmupIdle() {
 
 /** 清空全部内部状态（测试隔离用；生产代码严禁调用） */
 export function resetHashWarmupForTests() {
-  warmup.queue.length = 0
+  warmup.queue.clear()
   warmup.queued.clear()
   warmup.inflight.clear()
   warmup.knownInfo.clear()

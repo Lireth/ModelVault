@@ -8,6 +8,7 @@
  * - process.js 启动参数解析与进程退出等待（更新安装链路）
  * - fs.js      损坏文件滚动备份与滚动清理
  * - schedule.js unref 定时器与指数退避间隔（O7 调度原语）
+ * - queue.js   带 head 下标的任务队列（大 backlog 出队不移动剩余元素）
  * - log.js     日志文本净化（可控字符串单行转义，#66）
  *
  * 依赖方向约定：utils 为最底层原语，不得导入 main 下的 ipc/services 模块。
@@ -30,6 +31,8 @@ export {
 } from './utils/async'
 
 export { unrefTimeout, backoffMs } from './utils/schedule'
+
+export { createTaskQueue } from './utils/queue'
 
 export {
   isAllowedExternalUrl,
