@@ -1,5 +1,5 @@
 <script setup>
-import { computed } from 'vue'
+import { computed, ref } from 'vue'
 import ModelCardBody from './ModelCardBody.vue'
 import ModelCardCover from './ModelCardCover.vue'
 import {
@@ -14,10 +14,10 @@ import {
 
 /**
  * 模型卡片编排壳（OPT-01 拆分）：
- * - 封面区（默认封面/悬停轮播/各类角标）→ ModelCardCover.vue
+ * - 封面区（默认封面/悬停与键盘焦点轮播/各类角标）→ ModelCardCover.vue
  * - 卡片主体（名称/收藏/元信息/标签/参数摘要）→ ModelCardBody.vue
  * 本文件保留：卡片根节点交互（点击/修饰键多选/键盘激活/右键菜单）、
- * 多选勾选框与选中态。
+ * 多选勾选框与选中态，以及键盘焦点状态向封面轮播的传递（F14）。
  */
 
 const props = defineProps({
@@ -29,6 +29,16 @@ const selected = computed(() => multiSelectIdSet.value.has(props.model.id))
 
 /** 显示名称：备注名优先，为空时回退文件名 */
 const displayName = computed(() => props.model.alias || props.model.name)
+
+/**
+ * 键盘焦点激活封面轮播（F14）：焦点落在卡片根节点时置真，交给
+ * ModelCardCover 与悬停按「或」语义合并（任一存在即轮播）。
+ * focus/blur 不冒泡，故监听只响应卡片自身——焦点移入卡片内的收藏按钮
+ * 时 blur 触发即停播：用户此刻正要操作星标，轮播只会分散注意并带来
+ * 无谓的封面解码开销。方向键导航（useVirtualScroll.focusModel）聚焦卡片
+ * 同样生效，键盘用户首次能看到多预览图模型的其余封面。
+ */
+const cardFocused = ref(false)
 
 function onCardActivate() {
   if (state.multiSelect.active) toggleSelect(props.model.id)
@@ -80,6 +90,8 @@ function onContextMenu() {
     @keydown.enter.prevent="onCardActivate"
     @keydown.space.prevent="onCardActivate"
     @contextmenu.prevent="onContextMenu"
+    @focus="cardFocused = true"
+    @blur="cardFocused = false"
   >
     <!-- 多选勾选框（E4）：仅多选模式显示 -->
     <span
@@ -104,7 +116,7 @@ function onContextMenu() {
       >
         <path d="M3 8.5l3.2 3.2L13 4.8" /></svg
     ></span>
-    <ModelCardCover :model="model" />
+    <ModelCardCover :model="model" :focused="cardFocused" />
     <ModelCardBody :model="model" :display-name="displayName" />
   </article>
 </template>

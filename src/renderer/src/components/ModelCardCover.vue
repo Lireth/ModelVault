@@ -13,13 +13,18 @@ import {
 
 /**
  * 模型卡片封面区（OPT-01 自 ModelCard.vue 按域拆出）：
- * 默认封面/占位、悬停轮播（多预览图模型）、类型/分类/NSFW/重复/
- * 损坏/禁用角标。轮播状态机完全自持（悬停停稳启动、预加载后切换、
- * 失败跳过、离开停播），卡片主体不感知。
+ * 默认封面/占位、封面轮播（多预览图模型；悬停或键盘焦点激活）、类型/分类/
+ * NSFW/重复/损坏/禁用角标。轮播状态机自持（激活停稳启动、预加载后切换、
+ * 失败跳过、激活源全部离开停播），父组件仅经 focused 传入键盘焦点状态。
  */
 
 const props = defineProps({
   model: { type: Object, required: true },
+  /**
+   * 键盘焦点激活（F14）：卡片根节点持有键盘焦点时由父组件置真。
+   * 与悬停同为轮播激活源，两者「或」语义——任一存在即轮播，全部离开才停播。
+   */
+  focused: { type: Boolean, default: false },
 })
 
 /** 默认封面展示 URL（OP-02：后台缩略图经独立覆盖映射更新，模型对象不变） */
@@ -31,11 +36,12 @@ watch(coverSrc, () => {
   coverError.value = false
 })
 
-/* ---------------- 封面悬停轮播（多预览图模型） ----------------
- * 模型带多张预览图（covers 由扫描装饰附带）时，悬停封面区自动轮播：
- * - 悬停停稳（HOVER_DELAY）后才启动，光标扫过网格不触发，避免闪切；
+/* ---------------- 封面轮播（多预览图模型；悬停 / 键盘焦点） ----------------
+ * 模型带多张预览图（covers 由扫描装饰附带）时，悬停封面区或键盘焦点落在
+ * 卡片上即自动轮播（F14：键盘用户此前完全看不到其余预览图）：
+ * - 激活停稳（HOVER_DELAY）后才启动，光标扫过网格、方向键快速掠过都不触发；
  * - 切换前先预加载，加载失败的封面本轮会话内跳过，杜绝碎图帧；
- * - 离开封面区立即停播并恢复默认封面；会话序号使在途预加载结果作废。
+ * - 激活源全部离开立即停播并恢复默认封面；会话序号使在途预加载结果作废。
  */
 const HOVER_DELAY = 400
 const CYCLE_INTERVAL = 1400
@@ -155,6 +161,32 @@ function stopCycle() {
   cycleBrokenUrls.clear()
 }
 
+/* ---------------- 激活源（悬停 / 键盘焦点，F14） ----------------
+ * 轮播由两类激活源驱动：鼠标悬停封面区、键盘焦点落在卡片上。两者语义为
+ * 「或」——任一存在即保持轮播，全部离开才停播：悬停中按 Tab 移走焦点、
+ * 键盘聚焦时鼠标扫过，都不应打断正在进行的轮播。启动仍经 startCycle 的
+ * HOVER_DELAY 停稳判定，故方向键连续掠过网格不会让每个卡片都闪切一轮。
+ * 激活源状态本身不参与渲染，仅在变化时同步一次轮播状态机。
+ */
+let hoverActive = false
+
+function syncActivation() {
+  if (hoverActive || props.focused) startCycle()
+  else stopCycle()
+}
+
+function onHoverEnter() {
+  hoverActive = true
+  syncActivation()
+}
+
+function onHoverLeave() {
+  hoverActive = false
+  syncActivation()
+}
+
+watch(() => props.focused, syncActivation)
+
 /**
  * 已展示轮播图加载失败（预加载成功后的兜底）：跳过该图继续推进。
  * 停播复位（covers 变化/离开）后交叉淡出过渡期旧图 error 才到达时，
@@ -166,7 +198,9 @@ function onCycleImgError(c) {
   advanceCycle(cycleSession)
 }
 
-// 封面集合变化（详情页增删封面后回到列表）时重置轮播状态
+// 封面集合变化（详情页增删封面后回到列表）时重置轮播状态。
+// 刻意直接 stopCycle 而非 syncActivation：与悬停既有语义一致——集合变化后
+// 需重新激活（再次悬停/聚焦）才恢复轮播，不因激活源仍在而自行复活。
 watch(() => cycleList.value.map((c) => c.path).join('|'), stopCycle)
 onBeforeUnmount(stopCycle)
 
@@ -210,7 +244,7 @@ const nsfwCoverClass = computed(() =>
 </script>
 
 <template>
-  <div class="cover" @mouseenter="startCycle" @mouseleave="stopCycle">
+  <div class="cover" @mouseenter="onHoverEnter" @mouseleave="onHoverLeave">
     <img
       v-if="coverSrc && !coverError"
       :src="coverSrc"
@@ -223,7 +257,7 @@ const nsfwCoverClass = computed(() =>
     <div v-else class="cover-placeholder">
       <span class="cover-ext">{{ model.ext }}</span>
     </div>
-    <!-- 悬停轮播层：叠在默认封面之上，key 切换经 transition 交叉淡入淡出；
+    <!-- 轮播层：叠在默认封面之上，key 切换经 transition 交叉淡入淡出；
          aria-hidden 纯视觉增强，读屏仍只报卡片主图 -->
     <div v-if="cycleUrl" class="cycle-layer" aria-hidden="true">
       <transition name="cycle-fade">
