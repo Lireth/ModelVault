@@ -1,10 +1,11 @@
 <script setup>
-import { formatSize } from '../../store/appStore'
+import { formatSize, jumpFromStats } from '../../store/appStore'
 
 /**
  * 库统计「分类占比」块（OPT-01 自 StatsSection.vue 按域拆出）：
  * 容量堆叠条（按字节占比分色，一眼看出磁盘大头）+ 分类明细行。
  * 区块/堆叠条/明细行视觉为 main.css 共享原语（.stats-section 前缀）。
+ * F16：明细行可点击，跳到模型视图并套用该分类筛选。
  */
 
 const props = defineProps({
@@ -40,11 +41,17 @@ function bytePctOf(bytes) {
     </div>
     <ul v-if="rows.length" class="type-stats">
       <li v-for="t in rows" :key="t.key">
-        <span class="type-dot" :style="{ background: t.color }"></span>
-        <span class="type-name">{{ t.label }}</span>
-        <span class="type-count">{{ t.count }} 个</span>
-        <span class="type-size">{{ formatSize(t.bytes) }}</span>
-        <span class="type-pct">{{ t.pct }}%</span>
+        <button
+          class="stats-row-btn"
+          :title="`筛选「${t.label}」模型`"
+          @click="jumpFromStats({ type: t.key })"
+        >
+          <span class="type-dot" :style="{ background: t.color }"></span>
+          <span class="type-name">{{ t.label }}</span>
+          <span class="type-count">{{ t.count }} 个</span>
+          <span class="type-size">{{ formatSize(t.bytes) }}</span>
+          <span class="type-pct">{{ t.pct }}%</span>
+        </button>
       </li>
     </ul>
     <p v-else class="stats-empty">尚未扫描模型</p>

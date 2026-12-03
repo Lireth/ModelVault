@@ -5,6 +5,8 @@ import {
   formatSize,
   libraryOverview,
   loadLibraryOverview,
+  locateCrossLibraryMember,
+  reviewCrossLibraryMember,
 } from '../store/appStore'
 
 /**
@@ -12,7 +14,10 @@ import {
  * - 只读汇总各库本地索引/元数据，展示库数量/模型数/已知容量；
  * - 按 SHA256 聚合跨库重复组，量化冗余副本与可释放空间；
  * - 库内重复组仅计数，并指引回到当前库的「重复」筛选处理；
- * - 不提供删除入口：清理必须回到对应库，由现有扫描/删除链路重新校验。
+ * - 仍不执行删除：F16 为每个重复组成员提供「定位」（切库并打开详情）与
+ *   「到该库处理」（切库并开启重复筛选）两个出口，清理由对应库既有删除链路
+ *   （确认层 + 移入回收站）完成——主进程 reveal/delete 均校验当前根目录归属，
+ *   跨库操作必须先切库。
  */
 
 const SOURCE_LABELS = {
@@ -164,6 +169,22 @@ onMounted(() => {
                 <span class="ov-member-path" :title="member.relPath">{{
                   member.relPath
                 }}</span>
+                <span class="ov-member-actions">
+                  <button
+                    class="btn ov-act"
+                    :title="`切换到「${member.library}」并打开此模型详情`"
+                    @click="locateCrossLibraryMember(member)"
+                  >
+                    定位
+                  </button>
+                  <button
+                    class="btn ov-act"
+                    :title="`切换到「${member.library}」并开启重复筛选，由既有删除链路清理`"
+                    @click="reviewCrossLibraryMember(member, group.hash)"
+                  >
+                    到该库处理
+                  </button>
+                </span>
               </li>
             </ul>
           </li>
@@ -175,8 +196,9 @@ onMounted(() => {
       <p v-else class="stats-empty">未发现跨库重复模型。</p>
 
       <p class="ov-foot">
-        数据来自各库本地索引/元数据，可能滞后于磁盘；清理前请切换到对应库重新扫描确认。
-        本页不执行任何删除操作。
+        数据来自各库本地索引/元数据，可能滞后于磁盘。本页不执行任何删除操作：
+        「定位」切换到该库并打开模型详情，「到该库处理」切换到该库并开启重复筛选，
+        清理由既有删除链路（确认层 + 移入回收站）完成。
       </p>
     </template>
   </section>
@@ -364,6 +386,29 @@ onMounted(() => {
 .ov-member-path {
   font-family: var(--font-mono);
   word-break: break-all;
+}
+
+.ov-members li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.ov-members .ov-member-path {
+  flex: 1;
+  min-width: 0;
+}
+
+.ov-member-actions {
+  display: inline-flex;
+  gap: 6px;
+  margin-left: auto;
+  flex-shrink: 0;
+}
+
+.ov-members .ov-act {
+  padding: 1px 8px;
+  font-size: 11px;
 }
 
 .ov-foot {

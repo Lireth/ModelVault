@@ -1,10 +1,11 @@
 <script setup>
-import { formatSize } from '../../store/appStore'
+import { formatSize, jumpFromStats } from '../../store/appStore'
 
 /**
  * 库统计「格式分布」块（OPT-01 自 StatsSection.vue 按域拆出）：
  * 按扩展名聚合的堆叠条 + 明细行（与扫描文件类型设置呼应）。
  * 区块/堆叠条/明细行视觉为 main.css 共享原语（.stats-section 前缀）。
+ * F16：明细行可点击，跳到模型视图并套用 ext: 筛选语法。
  */
 
 const props = defineProps({
@@ -39,11 +40,17 @@ function bytePctOf(bytes) {
     </div>
     <ul v-if="rows.length" class="type-stats">
       <li v-for="e in rows" :key="e.ext">
-        <span class="type-dot" :style="{ background: e.color }"></span>
-        <span class="type-name">.{{ e.ext }}</span>
-        <span class="type-count">{{ e.count }} 个</span>
-        <span class="type-size">{{ formatSize(e.bytes) }}</span>
-        <span class="type-pct">{{ e.pct }}%</span>
+        <button
+          class="stats-row-btn"
+          :title="`筛选 .${e.ext} 格式模型`"
+          @click="jumpFromStats({ search: 'ext:' + e.ext })"
+        >
+          <span class="type-dot" :style="{ background: e.color }"></span>
+          <span class="type-name">.{{ e.ext }}</span>
+          <span class="type-count">{{ e.count }} 个</span>
+          <span class="type-size">{{ formatSize(e.bytes) }}</span>
+          <span class="type-pct">{{ e.pct }}%</span>
+        </button>
       </li>
     </ul>
     <p v-else class="stats-empty">尚未扫描模型</p>

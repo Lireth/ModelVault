@@ -69,6 +69,10 @@ export {
   closeSettings,
   openStats,
   closeStats,
+  // 统计页出口（F16）：统计行跳转筛选 / 跨库重复组成员定位与到该库处理
+  jumpFromStats,
+  locateCrossLibraryMember,
+  reviewCrossLibraryMember,
   saveSettings,
   setSortBy,
   toggleSortAsc,

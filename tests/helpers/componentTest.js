@@ -205,6 +205,9 @@ function resetStoreState() {
   state.tagFilters = []
   state.showFavoritesOnly = false
   state.showSuspectOnly = false
+  // F16：统计行跳转会写入基底/重复筛选，组件测试间须隔离（否则跨用例泄漏）
+  state.baseFilter = ''
+  state.showDuplicatesOnly = false
   state.search = ''
   state.sortBy = 'name'
   state.sortAsc = true

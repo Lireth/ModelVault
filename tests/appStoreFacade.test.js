@@ -57,6 +57,10 @@ const EXPECTED_EXPORTS = [
   'closeSettings',
   'openStats',
   'closeStats',
+  // 统计页出口（F16）：统计行跳转筛选 / 跨库重复组成员定位与到该库处理
+  'jumpFromStats',
+  'locateCrossLibraryMember',
+  'reviewCrossLibraryMember',
   'saveSettings',
   // 排序方式/方向切换单一实现（F15：工具栏下拉/方向按钮与列表表头共用）
   'setSortBy',

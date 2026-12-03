@@ -1,11 +1,12 @@
 <script setup>
-import { formatSize } from '../../store/appStore'
+import { formatSize, jumpFromStats } from '../../store/appStore'
 
 /**
  * 库统计「基底模型分布」块（OPT-01 自 StatsSection.vue 按域拆出）：
  * F-2 数据源（autoInfo 解析 + Civitai 回填，按家族归一化），
  * 清理「基底不匹配」模型时的全局视角。
  * 区块/占比条视觉为 main.css 共享原语（.stats-section 前缀）。
+ * F16：占比行可点击，跳到模型视图并套用该基底家族筛选。
  */
 
 defineProps({
@@ -22,7 +23,13 @@ defineProps({
       识别）
     </p>
     <div class="coverage">
-      <div v-for="row in data.rows" :key="row.key" class="cov-row">
+      <button
+        v-for="row in data.rows"
+        :key="row.key"
+        class="cov-row stats-row-btn"
+        :title="`筛选基底为「${row.label}」的模型`"
+        @click="jumpFromStats({ base: row.key })"
+      >
         <span
           class="cov-label base-label"
           :title="`${row.label}：${formatSize(row.bytes)}`"
@@ -35,7 +42,7 @@ defineProps({
         <span class="cov-value cov-wide"
           >{{ row.count }} 个 · {{ row.pct }}%</span
         >
-      </div>
+      </button>
     </div>
   </div>
 </template>
