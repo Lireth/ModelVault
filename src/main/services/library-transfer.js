@@ -513,6 +513,13 @@ export async function transferModelsToLibrary({
           error: `目标库元数据读取失败（可能被占用或损坏），已中止传输: ${errorMessage(err)}`,
         }
       }
+      // PERF-TRANSFER：封面准备改为独立任务 + 有界并发（与后续模型复制共用
+      // 同一资源上限）。原实现逐模型、逐封面串行 await mkdir/copy，数百封面
+      // 在机械盘/网络盘上线性叠加等待；同名不覆盖（copyIfMissing）、失败仅
+      // 告警（元数据引用照常写入）与取消语义保持不变。
+      /** @type {Array<{rel: string, src: string, dest: string}>} */
+      const coverTasks = []
+      const queuedCoverRels = new Set()
       for (const item of planned) {
         if (!item.meta || typeof item.meta !== 'object') continue
         // 封面引用（.modelvault/covers/*）指向的文件复制到目标库（同名不覆盖）
@@ -520,16 +527,34 @@ export async function transferModelsToLibrary({
           (rel) => typeof rel === 'string' && rel.startsWith('.modelvault/'),
         )
         for (const rel of coverRefs) {
+          // 同一封面被多个模型引用时只安排一次复制（目标路径相同）
+          if (queuedCoverRels.has(rel)) continue
+          queuedCoverRels.add(rel)
+          coverTasks.push({
+            rel,
+            src: path.join(currentRoot, rel),
+            dest: path.join(targetRoot, rel),
+          })
+        }
+      }
+      await runWithConcurrency(
+        coverTasks,
+        async (task) => {
+          // 取消后不再复制剩余封面：取消收尾会回滚未传输项的目标元数据
+          if (aborted()) return
           try {
-            const destCover = path.join(targetRoot, rel)
-            await fs.mkdir(path.dirname(destCover), { recursive: true })
-            await copyIfMissing(path.join(currentRoot, rel), destCover)
+            await fs.mkdir(path.dirname(task.dest), { recursive: true })
+            await copyIfMissing(task.src, task.dest)
           } catch (err) {
             logger.warn(
-              `封面跨库复制失败（引用保留）: ${rel} ${errorMessage(err)}`,
+              `封面跨库复制失败（引用保留）: ${task.rel} ${errorMessage(err)}`,
             )
           }
-        }
+        },
+        TRANSFER_COPY_CONCURRENCY,
+      )
+      for (const item of planned) {
+        if (!item.meta || typeof item.meta !== 'object') continue
         store.models[item.relKey] = item.meta
         metaWritten += 1
       }
