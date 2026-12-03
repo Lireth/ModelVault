@@ -32,6 +32,24 @@ export const MAX_COVERS_BYTES = 1024 * 1024 * 1024
 
 /** 流式读取压缩包的块大小（1MB：解压分片让出事件循环） */
 const UNZIP_CHUNK_SIZE = 1024 * 1024
+
+/* ---------------- 解压时间片（PERF-UNZIP） ----------------
+ * fflate 的 Unzip.push 是同步调用：压缩比越高，单次 push 展开的数据越多。
+ * 实测 64MiB 全零条目（压缩后约 64KiB）在一次 push 内展开约 130ms，整段
+ * 阻塞主线程。这里按条目压缩比把喂入切小，使单次 push 的输出有上界
+ * （约 2MB、数毫秒），并在片间按时间预算让出事件循环；最终拼装同样分片
+ * 拷贝，避免大条目（store.json ≤256MB、单封面 ≤64MB）形成同步长任务。
+ */
+/** 单次同步 inflate 的目标输出上限（字节）：按压缩比反推喂入分片 */
+const UNZIP_MAX_OUTPUT_PER_PUSH = 2 * 1024 * 1024
+/** 喂入分片下限（压缩比未知时的保守值；DEFLATE 最坏膨胀约 1032:1） */
+const UNZIP_MIN_INGEST_SLICE = 2 * 1024
+/** 喂入/拼装时间片预算（ms）：到达后让出事件循环 */
+const UNZIP_TIME_SLICE_MS = 8
+/** 解压结果拼装单次拷贝上限（字节） */
+const UNZIP_CONCAT_SLICE = 4 * 1024 * 1024
+/** ZIP 压缩方法 deflate（stored 等无需 inflate，使用最大分片减少 push 次数） */
+const ZIP_METHOD_DEFLATE = 8
 /** 条目数量上限：防止海量小条目拖垮解压与目录交换 */
 const MAX_BACKUP_ENTRIES = 20000
 /** 清单文件上限：正常仅数 KB，给足版本演进余量 */
@@ -269,20 +287,69 @@ function backupEntryLimit(name) {
 }
 
 /**
- * 合并解压分块（空/单块避免额外分配）
+ * 让出完整事件循环轮次（PERF-UNZIP）：必须用 setTimeout 而非 setImmediate
+ * ——后者的续体在同一 check 阶段继续同步执行，片间不会经过 timers 阶段，
+ * 连续两次 push 之间主线程仍无让出机会。
+ * @returns {Promise<void>}
+ */
+function yieldToEventLoop() {
+  return new Promise((resolve) => {
+    setTimeout(resolve, 0)
+  })
+}
+
+/**
+ * 当前条目的喂入分片大小（PERF-UNZIP）：
+ * - 非 deflate（stored 等）没有膨胀，取最大分片减少 push 次数；
+ * - deflate 且本地头含原始/压缩后大小时，按压缩比反推分片，使单次 push
+ *   的输出不超过 UNZIP_MAX_OUTPUT_PER_PUSH；
+ * - 压缩比未知（流式写入的 data descriptor）取保守下限，保证上界。
+ * @param {{compression?: number, size?: number, originalSize?: number}} file
+ *   fflate 解压条目（size=压缩后字节，originalSize=原始字节）
+ * @returns {number} 分片字节数
+ */
+function ingestSliceFor(file) {
+  if (file.compression !== ZIP_METHOD_DEFLATE) return UNZIP_CHUNK_SIZE
+  const original = Number(file.originalSize)
+  const compressed = Number(file.size)
+  if (original > 0 && compressed > 0) {
+    const ratio = Math.max(1, original / compressed)
+    const bounded = Math.ceil(UNZIP_MAX_OUTPUT_PER_PUSH / ratio)
+    return Math.min(UNZIP_CHUNK_SIZE, Math.max(UNZIP_MIN_INGEST_SLICE, bounded))
+  }
+  return UNZIP_MIN_INGEST_SLICE
+}
+
+/**
+ * 分片合并解压结果（PERF-UNZIP）：旧实现在 ondata 的 final 回调内一次性
+ * 拷贝整个条目，大条目会形成同步长任务；这里按 UNZIP_CONCAT_SLICE 分片
+ * 拷贝并在片间让出事件循环（空/单块仍零额外分配）。
  * @param {Uint8Array[]} chunks 解压分块
  * @param {number} size 总字节数
- * @returns {Uint8Array}
+ * @returns {Promise<Uint8Array>}
  */
-function concatBytes(chunks, size) {
+async function concatBytesChunked(chunks, size) {
   if (chunks.length === 0) return new Uint8Array(0)
   // length===1 判定保证索引 0 必命中（类型 cast，运行时零改动）
   if (chunks.length === 1) return /** @type {Uint8Array} */ (chunks[0])
   const out = new Uint8Array(size)
   let offset = 0
+  let sliceStartedAt = Date.now()
   for (const chunk of chunks) {
-    out.set(chunk, offset)
-    offset += chunk.length
+    let chunkOffset = 0
+    while (chunkOffset < chunk.length) {
+      const take = Math.min(UNZIP_CONCAT_SLICE, chunk.length - chunkOffset)
+      out.set(chunk.subarray(chunkOffset, chunkOffset + take), offset)
+      offset += take
+      chunkOffset += take
+      if (
+        chunkOffset < chunk.length ||
+        Date.now() - sliceStartedAt >= UNZIP_TIME_SLICE_MS
+      ) {
+        await yieldToEventLoop()
+        sliceStartedAt = Date.now()
+      }
+    }
   }
   return out
 }
@@ -292,7 +359,9 @@ function concatBytes(chunks, size) {
  * - 逐块读取文件，不把整个压缩包读入内存；
  * - 只解压备份格式认识的条目，未知/不安全的封面条目直接跳过；
  * - 逐条与总量都设上限，压缩比再高也会在超限时立即中止；
- * - 重复条目直接拒绝（避免同名条目覆盖产生歧义）。
+ * - 重复条目直接拒绝（避免同名条目覆盖产生歧义）；
+ * - PERF-UNZIP：按条目压缩比切分喂入并在片间让出事件循环，最终拼装分片
+ *   拷贝——高压缩比条目不再在单个同步 push 内展开并阻塞主线程。
  *
  * @param {string} filePath zip 文件路径
  * @param {{manifestOnly?: boolean, stats?: {skippedCovers: number} | null,
@@ -387,6 +456,60 @@ export async function streamBackupZip(
     if (!failure) failure = err
   }
 
+  /**
+   * 已完成解压、等待异步拼装的条目（PERF-UNZIP）：ondata 在 Unzip.push
+   * 的同步调用栈内执行，不能在其中 await——大条目拼装交回读取循环分片完成。
+   * @type {Array<{name: string, isCover: boolean,
+   *   chunks: Uint8Array[], received: number}>}
+   */
+  const pendingFinalizes = []
+  /**
+   * 当前条目的喂入分片（onfile 按压缩比更新；跨条目边界即时生效）。
+   * 初值取保守下限：解析到条目头之前无法得知压缩比，首个 push 必须足够小，
+   * 否则整个高压缩比条目会在同一次同步调用里展开。
+   */
+  let ingestSlice = UNZIP_MIN_INGEST_SLICE
+
+  /**
+   * 拼装一个已完成解压的条目：分片拷贝（片间让出事件循环）后按封面/普通
+   * 条目分流。
+   * @param {{name: string, isCover: boolean, chunks: Uint8Array[],
+   *   received: number}} job 待拼装条目
+   */
+  const finalizeEntry = async (job) => {
+    const data = await concatBytesChunked(job.chunks, job.received)
+    if (failure) return
+    if (job.isCover && coverWriter) {
+      // 封面在解压完成时交给有界写队列落盘（O7）；chunks 引用随条目结束
+      // 释放，不会像旧实现那样把全部封面留在 entries 中直到恢复结束。
+      // settle 经队列任务在写盘完成后兑现，结尾 Promise.all 才能覆盖
+      // 尚未开始执行的排队任务
+      const name = safeCoverName(job.name)
+      /** @type {(value?: void) => void} */
+      let settle = () => {}
+      coverWrites.push(
+        new Promise((resolve) => {
+          settle = resolve
+        }),
+      )
+      writeQueue.push({ name, data, settle })
+      startQueuedCoverWrites()
+      return
+    }
+    entries[job.name] = data
+  }
+
+  /** 依次拼装已完成的条目（保持条目顺序；失败后停止后续工作） */
+  const drainPendingFinalizes = async () => {
+    while (pendingFinalizes.length > 0 && !failure) {
+      // 循环长度判定保证 shift 必命中（类型 cast，运行时零改动）
+      const job =
+        /** @type {{name: string, isCover: boolean, chunks: Uint8Array[],
+         *   received: number}} */ (pendingFinalizes.shift())
+      await finalizeEntry(job)
+    }
+  }
+
   const unzipper = new Unzip()
   unzipper.register(UnzipInflate)
   unzipper.onfile = (file) => {
@@ -459,26 +582,17 @@ export async function streamBackupZip(
         chunks.push(chunk)
       }
       if (!final) return
-      const data = concatBytes(chunks, received)
-      if (isCover && coverWriter) {
-        // 封面在解压完成时交给有界写队列落盘（O7）；chunks 引用随条目结束
-        // 释放，不会像旧实现那样把全部封面留在 entries 中直到恢复结束。
-        // settle 经队列任务在写盘完成后兑现，结尾 Promise.all 才能覆盖
-        // 尚未开始执行的排队任务
-        const name = safeCoverName(file.name)
-        /** @type {(value?: void) => void} */
-        let settle = () => {}
-        coverWrites.push(
-          new Promise((resolve) => {
-            settle = resolve
-          }),
-        )
-        writeQueue.push({ name, data, settle })
-        startQueuedCoverWrites()
-        return
-      }
-      entries[file.name] = data
+      // PERF-UNZIP：拼装移出同步回调（ondata 在 Unzip.push 内执行），
+      // 由读取循环在 push 返回后分片完成，避免大条目阻塞主线程
+      pendingFinalizes.push({
+        name: file.name,
+        isCover,
+        chunks,
+        received,
+      })
     }
+    // 按压缩比选择喂入分片：使单次 push 的展开量有上界（见 ingestSliceFor）
+    ingestSlice = ingestSliceFor(file)
     try {
       file.start()
     } catch (err) {
@@ -488,6 +602,7 @@ export async function streamBackupZip(
 
   const stream = createReadStream(filePath, { highWaterMark: UNZIP_CHUNK_SIZE })
   try {
+    let sliceStartedAt = Date.now()
     for await (const chunk of stream) {
       if (failure) break
       // O7 背压：解压快于封面落盘时暂停喂流，等待写队列消化积压，
@@ -499,16 +614,30 @@ export async function streamBackupZip(
       }
       if (failure) break
       try {
-        unzipper.push(chunk, false)
+        // PERF-UNZIP：按当前条目压缩比切分喂入，单次 push 的同步 inflate
+        // 输出有上界；片间按时间预算让出事件循环（渲染/IPC 不被长任务阻塞）
+        let offset = 0
+        while (offset < chunk.length) {
+          if (failure) break
+          const end = Math.min(offset + ingestSlice, chunk.length)
+          unzipper.push(chunk.subarray(offset, end), false)
+          offset = end
+          if (pendingFinalizes.length > 0) await drainPendingFinalizes()
+          if (Date.now() - sliceStartedAt >= UNZIP_TIME_SLICE_MS) {
+            await yieldToEventLoop()
+            sliceStartedAt = Date.now()
+          }
+        }
       } catch (err) {
         fail(err)
         break
       }
     }
-    // 结束流：触发剩余条目收尾（空条目在 final 时写入 entries/封面落盘）。
+    // 结束流：触发剩余条目收尾（空条目在 final 时入待拼装队列）。
     // 即使中途已记录失败，也先等待已开始的封面写盘结束，再由调用方清理临时目录，
     // 避免删除目录时仍有写入在途。
     if (!failure) unzipper.push(new Uint8Array(0), true)
+    await drainPendingFinalizes()
     if (coverWrites.length > 0) await Promise.all(coverWrites)
     if (failure) throw failure
     return entries
