@@ -885,6 +885,34 @@ textarea::placeholder {
   white-space: nowrap;
 }
 
+/* 可点击统计行（F16）：整行作为按钮跳转筛选，透明底继承行内排版与字号；
+   负外边距抵消内边距，使 hover/focus 反馈区外扩而不改变原有行距 */
+.stats-section .stats-row-btn {
+  display: flex;
+  align-items: center;
+  gap: inherit;
+  width: 100%;
+  padding: 2px 8px;
+  margin: -2px -8px;
+  border: none;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  border-radius: var(--radius-sm);
+  transition: background var(--dur-fast) var(--ease-out);
+}
+
+.stats-section .stats-row-btn:hover:not(:disabled) {
+  background: var(--bg-hover);
+}
+
+/* 无对应筛选语法的行（如备注名覆盖率）：保持只读，不给可点击反馈 */
+.stats-section .stats-row-btn:disabled {
+  cursor: default;
+}
+
 /* ---------- 详情表单列共享原语（OPT-01 自 MetaForm.vue scoped 抽取：
    MetaForm 与 detail/ 子组件共用板块标题样式） ---------- */
 .detail-form-col h3 {

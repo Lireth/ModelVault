@@ -139,14 +139,16 @@ function storeEntry(root, relKey, meta) {
  *   totalBytes: number, hashedModels: number, localDuplicateGroups: number}>} libraries 每库统计
  * @property {Array<{hash: string, sizeBytes: number, sizeKnown: boolean, copies: number,
  *   libraries: number, redundantCopies: number, wastedBytes: number,
- *   members: Array<{root: string, rootKey: string, library: string, relPath: string,
- *   name: string, size: number}>}>} crossLibraryGroups 跨库重复组（成员来自 ≥2 库）
+ *   members: Array<{root: string, rootKey: string, library: string, absPath: string,
+ *   relPath: string, name: string, size: number}>}>} crossLibraryGroups 跨库重复组（成员来自 ≥2 库）
  */
 
 /**
- * 重复组成员（库根 + 库内相对路径 + 大小）
- * @typedef {{root: string, rootKey: string, library: string, relPath: string,
- *   name: string, size: number}} DuplicateMember
+ * 重复组成员（库根 + 模型绝对路径 + 库内相对路径 + 大小）
+ * absPath 即渲染层模型 id（索引来源为条目 id，元数据来源为库根拼相对键），
+ * 供「在库中定位 / 到该库处理」按 id 复核存在性（F16）。
+ * @typedef {{root: string, rootKey: string, library: string, absPath: string,
+ *   relPath: string, name: string, size: number}} DuplicateMember
  */
 
 /**
@@ -224,6 +226,7 @@ export function buildLibraryOverview(libraries, now = Date.now()) {
         root: lib.root,
         rootKey: lib.key,
         library: lib.name,
+        absPath: model.absPath,
         relPath: model.relPath,
         name: model.name,
         size: model.size,

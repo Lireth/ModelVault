@@ -19,6 +19,7 @@ import {
 import { clearBatchFailures } from './multiselect/batch-failures'
 import { exitMultiSelect } from './multiselect/selection'
 import { resetLibraryOverview } from './library-overview'
+import { openDetail } from './detail'
 import { toast } from './toast'
 import { ACCENT_PRESETS, CUSTOM_ACCENT_RE } from '../constants/accents'
 import { IPC_ERROR } from '../../../shared/error-codes'
@@ -234,6 +235,102 @@ export function openStats() {
 
 export function closeStats() {
   state.statsOpen = false
+}
+
+/**
+ * 统计页跳转筛选（F16）：把统计行的点击落到模型视图的筛选条件上并关闭统计页，
+ * 让用户立刻看到该分段的模型清单。仅接受白名单字段，避免调用方误写其它 state；
+ * 切换主分类时清空子分类（与侧栏/兼容性面板同一约定，避免残留子分类把结果筛空）。
+ * @param {{type?: string, base?: string, search?: string, duplicates?: boolean}} target
+ */
+export function jumpFromStats(target = {}) {
+  if (typeof target.type === 'string') {
+    state.typeFilter = target.type
+    state.subFilter = ''
+  }
+  if (typeof target.base === 'string') state.baseFilter = target.base
+  if (typeof target.search === 'string') state.search = target.search
+  if (typeof target.duplicates === 'boolean') {
+    state.showDuplicatesOnly = target.duplicates
+  }
+  closeStats()
+}
+
+/**
+ * 路径同一性比较（Windows 大小写不敏感 + 分隔符统一），用于跨库成员 id 复核
+ * @param {string} a 路径 A
+ * @param {string} b 路径 B
+ * @returns {boolean} 是否指向同一路径
+ */
+function samePath(a, b) {
+  return (
+    String(a).replace(/\//g, '\\').toLowerCase() ===
+    String(b).replace(/\//g, '\\').toLowerCase()
+  )
+}
+
+/**
+ * 切换到跨库重复组成员所在库（F16）。主进程的 reveal/delete 等通道均校验
+ * 「当前根目录」归属，跨库操作必须先切库；切库被忙守卫拒绝时返回 false，
+ * 由调用方中止后续动作（目标库离线时 switchRoot 已提交库身份，同样返回 true）。
+ * @param {{root: string}} member 跨库重复组成员
+ * @returns {Promise<boolean>} 是否已处于目标库
+ */
+async function enterMemberLibrary(member) {
+  const root = String(member?.root || '')
+  if (!root) return false
+  if (!samePath(state.folder, root)) {
+    await switchRoot(root)
+    if (!samePath(state.folder, root)) return false
+  }
+  return true
+}
+
+/**
+ * 在库中定位跨库重复组成员（F16）：切到该成员所在库并打开其详情。
+ * 总览数据可能滞后于磁盘，切库后按 id 复核存在性，不存在只提示不打开。
+ * @param {{root: string, absPath: string}} member 跨库重复组成员
+ */
+export async function locateCrossLibraryMember(member) {
+  const id = String(member?.absPath || '')
+  if (!id || !(await enterMemberLibrary(member))) return
+  closeStats()
+  const hit = state.models.find((m) => samePath(m.id, id))
+  if (!hit) {
+    toast('warn', '该库中未找到此模型（总览数据可能滞后，请重新扫描）')
+    return
+  }
+  await openDetail(hit.id)
+}
+
+/**
+ * 到该库处理跨库重复（F16）：切到成员所在库后交由既有删除链路（确认层 +
+ * 回收站）处理，本页始终不执行删除。该库存在同哈希多份时开启「重复」筛选
+ * （可用「选中冗余项」批量清理）；仅此一份时筛选无内容可显示，改为打开该
+ * 模型详情并提示用户自行处置。
+ * @param {{root: string, absPath: string}} member 跨库重复组成员
+ * @param {string} hash 重复组 SHA256
+ */
+export async function reviewCrossLibraryMember(member, hash) {
+  const id = String(member?.absPath || '')
+  if (!id || !(await enterMemberLibrary(member))) return
+  closeStats()
+  const sameHash = state.models.filter((m) => effectiveModelHash(m) === hash)
+  if (sameHash.length >= 2) {
+    state.showDuplicatesOnly = true
+    toast('info', '已切换到该库并开启「重复」筛选，可用「选中冗余项」批量清理')
+    return
+  }
+  const hit = sameHash[0] || state.models.find((m) => samePath(m.id, id))
+  if (!hit) {
+    toast('warn', '该库中未找到此模型（总览数据可能滞后，请重新扫描）')
+    return
+  }
+  toast(
+    'info',
+    '该库仅此一份，已打开模型详情；如需清理请在详情或右键菜单中删除',
+  )
+  await openDetail(hit.id)
 }
 
 /**
