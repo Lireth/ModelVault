@@ -9,6 +9,7 @@ import {
   setHashOverride,
   clearHashOverrides,
   isLibraryBusy,
+  sortDirectional,
 } from './state'
 import {
   applyCoverOverrides,
@@ -257,6 +258,27 @@ export async function saveSettings(patch) {
     applyTheme(state.settings.theme)
   }
   return true
+}
+
+/**
+ * 切换排序方式（F15：工具栏下拉与列表表头共用单一实现，避免两处语义分叉）：
+ * 立即生效并静默持久化，重启后保持用户选择。
+ * @param {string} sortBy 排序方式 key（SORT_OPTIONS 成员）
+ */
+export async function setSortBy(sortBy) {
+  state.sortBy = sortBy
+  await saveSettings({ sortBy })
+}
+
+/**
+ * 翻转排序方向（F15：工具栏方向按钮与列表表头共用单一实现）。
+ * 收藏优先/按评分是固定语义排序（O1），方向切换无意义——守卫收敛在此处，
+ * 调用方无需重复判定（工具栏另以 disabled 呈现不可用态）。
+ */
+export async function toggleSortAsc() {
+  if (!sortDirectional(state.sortBy)) return
+  state.sortAsc = !state.sortAsc
+  await saveSettings({ sortAsc: state.sortAsc })
 }
 
 /** 选择新的模型根目录并重新扫描 */
