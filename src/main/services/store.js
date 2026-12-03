@@ -83,6 +83,7 @@ export {
   endRootReloadWindow,
   setReloadSaveWaitTimeoutForTests,
   normalizeStoreData,
+  normalizeStoreDataAsync,
   getModelMeta,
   getMetaMapByAbsPath,
   getModelIdsByAbsPath,

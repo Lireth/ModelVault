@@ -55,24 +55,103 @@ export function isUnsafeModelKey(key) {
 }
 
 /**
+ * 取解析结果中的元数据表（非对象或缺少 models 时返回 null）
+ * @param {unknown} parsed JSON.parse 结果
+ * @returns {Record<string, any>|null} 原始元数据表
+ */
+function sourceModelsOf(parsed) {
+  const source =
+    parsed && typeof parsed === 'object'
+      ? /** @type {{models?: unknown}} */ (parsed).models
+      : null
+  return source && typeof source === 'object'
+    ? /** @type {Record<string, any>} */ (source)
+    : null
+}
+
+/**
+ * 规范化单条记录并写入目标表（键安全过滤 + 字段规范化，单一实现）：
+ * 同步与分片异步路径共用，保证两者输出逐字段一致。
+ * @param {Record<string, object>} target 目标元数据表
+ * @param {Record<string, any>} source 原始元数据表
+ * @param {string} key 相对路径键
+ */
+function normalizeEntryInto(target, source, key) {
+  if (isUnsafeModelKey(key)) return
+  const normalized = normalizeModelMeta(source[key])
+  if (normalized) target[key] = normalized
+}
+
+/**
  * 将任意来源的 store.json 结构规范化为可信元数据表（纯函数，B-04）：
  * - 剔除危险键，杜绝原型污染；
  * - 逐条走 normalizeModelMeta（字段截断/类型校验/绝对封面自愈）。
+ * 同步版本：供测试、小输入与需要单次原子完成的路径使用；大库关键路径
+ * （启动/切库/备份恢复）使用 normalizeStoreDataAsync 分片让出事件循环。
  * @param {unknown} parsed JSON.parse 结果（可能缺字段或为恶意构造）
  * @returns {{version: number, models: Record<string, object>}}
  */
 export function normalizeStoreData(parsed) {
   /** @type {Record<string, object>} */
   const models = {}
-  const source =
-    parsed && typeof parsed === 'object'
-      ? /** @type {{models?: unknown}} */ (parsed).models
-      : null
-  if (source && typeof source === 'object') {
-    for (const [key, meta] of Object.entries(source)) {
-      if (isUnsafeModelKey(key)) continue
-      const normalized = normalizeModelMeta(meta)
-      if (normalized) models[key] = normalized
+  const source = sourceModelsOf(parsed)
+  if (source) {
+    for (const key of Object.keys(source))
+      normalizeEntryInto(models, source, key)
+  }
+  return { version: 1, models }
+}
+
+/** 分片规范化：单批条目数与时间预算（两者先到先切） */
+const NORMALIZE_CHUNK_ENTRIES = 2000
+const NORMALIZE_CHUNK_BUDGET_MS = 8
+
+/** 让出事件循环（主进程用 setImmediate；极端环境回退 setTimeout） */
+function yieldToEventLoop() {
+  return new Promise((resolve) => {
+    if (typeof setImmediate === 'function') setImmediate(resolve)
+    else setTimeout(resolve, 0)
+  })
+}
+
+/**
+ * 分片异步规范化（PERF-NORMALIZE）：逐条语义与 normalizeStoreData 完全一致，
+ * 但每处理一批条目就让出事件循环——大库（10 万条约 200-320ms）不再形成单次
+ * 主线程长任务，启动/切库/备份恢复期间窗口与 IPC 保持响应。总 CPU 不变，
+ * 仅增加分片调度开销（每 2000 条或 8ms 一次 setImmediate）。
+ * @param {unknown} parsed JSON.parse 结果（可能缺字段或为恶意构造）
+ * @param {{chunkEntries?: number, budgetMs?: number}} [options]
+ *   chunkEntries 单批条目数；budgetMs 单批时间预算（测试可注入小值）
+ * @returns {Promise<{version: number, models: Record<string, object>}>}
+ */
+export async function normalizeStoreDataAsync(parsed, options = {}) {
+  const rawEntries = options.chunkEntries
+  const chunkEntries =
+    typeof rawEntries === 'number' &&
+    Number.isFinite(rawEntries) &&
+    rawEntries > 0
+      ? Math.max(1, Math.floor(rawEntries))
+      : NORMALIZE_CHUNK_ENTRIES
+  const rawBudget = options.budgetMs
+  const budgetMs =
+    typeof rawBudget === 'number' &&
+    Number.isFinite(rawBudget) &&
+    rawBudget >= 0
+      ? rawBudget
+      : NORMALIZE_CHUNK_BUDGET_MS
+  /** @type {Record<string, object>} */
+  const models = {}
+  const source = sourceModelsOf(parsed)
+  if (!source) return { version: 1, models }
+  let processed = 0
+  let chunkStartedAt = Date.now()
+  for (const key of Object.keys(source)) {
+    normalizeEntryInto(models, source, key)
+    processed += 1
+    if (processed >= chunkEntries || Date.now() - chunkStartedAt >= budgetMs) {
+      processed = 0
+      chunkStartedAt = Date.now()
+      await yieldToEventLoop()
     }
   }
   return { version: 1, models }
