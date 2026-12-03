@@ -234,11 +234,11 @@ describe('ModelCard 收藏按钮键盘行为（OPT-3 回归）', () => {
   })
 })
 
-describe('ModelCard 封面悬停轮播', () => {
+describe('ModelCard 封面轮播（悬停 / 键盘焦点，F14）', () => {
   /**
-   * 与组件内常量对齐：悬停停稳 HOVER_DELAY 后启动，之后每 CYCLE_INTERVAL 推进一张。
-   * Image 桩按 URL 集合决定 load/error（queueMicrotask 触发，配合
-   * advanceTimersByTimeAsync 的微任务冲刷，无需真实图片加载）。
+   * 与组件内常量对齐：激活（悬停 / 键盘焦点）停稳 HOVER_DELAY 后启动，之后每
+   * CYCLE_INTERVAL 推进一张。Image 桩按 URL 集合决定 load/error（queueMicrotask
+   * 触发，配合 advanceTimersByTimeAsync 的微任务冲刷，无需真实图片加载）。
    */
   const HOVER_DELAY = 400
   const CYCLE_INTERVAL = 1400
@@ -439,6 +439,141 @@ describe('ModelCard 封面悬停轮播', () => {
     expect(staleArg).toBeUndefined()
     // 处理器不得抛 TypeError，也不得在停播后复活轮播层
     expect(() => coverVm.onCycleImgError(staleArg)).not.toThrow()
+    expect(wrapper.find('.cycle-layer').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
+  /* ---------------- 键盘焦点激活（F14） ----------------
+   * 焦点落在卡片根节点即成为轮播激活源，与悬停「或」语义合并：
+   * 任一存在即轮播，全部离开才停播。focus/blur 不冒泡，故焦点移入卡片内
+   * 的收藏按钮不会激活轮播（卡片自身 blur 触发即停播）。
+   */
+
+  it('键盘聚焦卡片启动轮播（停稳后从默认封面下一张开始）', async () => {
+    const covers = makeCovers('k', 3)
+    const wrapper = mountCard(
+      makeModel('m1', {
+        cover: covers[0].path,
+        covers,
+        coverUrl: 'mvimg://thumb/k0.png',
+      }),
+    )
+    await wrapper.find('.model-card').trigger('focus')
+    await vi.advanceTimersByTimeAsync(HOVER_DELAY)
+    expect(currentCycleSrc(wrapper)).toBe(covers[1].url)
+    expect(wrapper.findAll('.cycle-dot')[1].classes()).toContain('on')
+    wrapper.unmount()
+  })
+
+  it('焦点快速掠过（未停稳）不触发轮播', async () => {
+    const covers = makeCovers('l', 2)
+    const wrapper = mountCard(
+      makeModel('m1', {
+        cover: covers[0].path,
+        covers,
+        coverUrl: 'mvimg://thumb/l0.png',
+      }),
+    )
+    await wrapper.find('.model-card').trigger('focus')
+    await vi.advanceTimersByTimeAsync(HOVER_DELAY - 100)
+    await wrapper.find('.model-card').trigger('blur')
+    await vi.advanceTimersByTimeAsync(HOVER_DELAY + CYCLE_INTERVAL * 2)
+    expect(wrapper.find('.cycle-layer').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('失焦立即停播并恢复默认封面', async () => {
+    const covers = makeCovers('n', 2)
+    const wrapper = mountCard(
+      makeModel('m1', {
+        cover: covers[0].path,
+        covers,
+        coverUrl: 'mvimg://thumb/n0.png',
+      }),
+    )
+    await wrapper.find('.model-card').trigger('focus')
+    await vi.advanceTimersByTimeAsync(HOVER_DELAY)
+    expect(wrapper.find('.cycle-layer').exists()).toBe(true)
+    await wrapper.find('.model-card').trigger('blur')
+    expect(wrapper.find('.cycle-layer').exists()).toBe(false)
+    // 停播后计时器已清理，时间推进不再复活轮播
+    await vi.advanceTimersByTimeAsync(CYCLE_INTERVAL * 3)
+    expect(wrapper.find('.cycle-layer').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('焦点落在收藏按钮上不启动轮播（focus 不冒泡）', async () => {
+    const covers = makeCovers('p', 2)
+    const wrapper = mountCard(
+      makeModel('m1', {
+        cover: covers[0].path,
+        covers,
+        coverUrl: 'mvimg://thumb/p0.png',
+      }),
+    )
+    await wrapper.find('.fav-btn').trigger('focus')
+    await vi.advanceTimersByTimeAsync(HOVER_DELAY + CYCLE_INTERVAL * 2)
+    expect(wrapper.find('.cycle-layer').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('少于两张封面时键盘聚焦不启动轮播', async () => {
+    const covers = makeCovers('v', 1)
+    const wrapper = mountCard(
+      makeModel('m1', {
+        cover: covers[0].path,
+        covers,
+        coverUrl: 'mvimg://thumb/v0.png',
+      }),
+    )
+    await wrapper.find('.model-card').trigger('focus')
+    await vi.advanceTimersByTimeAsync(HOVER_DELAY + CYCLE_INTERVAL * 2)
+    expect(wrapper.find('.cycle-layer').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('悬停与焦点并存时失焦不停播（激活源为「或」语义）', async () => {
+    const covers = makeCovers('r', 3)
+    const wrapper = mountCard(
+      makeModel('m1', {
+        cover: covers[0].path,
+        covers,
+        coverUrl: 'mvimg://thumb/r0.png',
+      }),
+    )
+    await wrapper.find('.model-card').trigger('focus')
+    await wrapper.find('.cover').trigger('mouseenter')
+    await vi.advanceTimersByTimeAsync(HOVER_DELAY)
+    expect(currentCycleSrc(wrapper)).toBe(covers[1].url)
+    // 焦点移走但鼠标仍悬停：轮播继续推进
+    await wrapper.find('.model-card').trigger('blur')
+    await vi.advanceTimersByTimeAsync(CYCLE_INTERVAL)
+    expect(currentCycleSrc(wrapper)).toBe(covers[2].url)
+    // 鼠标也离开：激活源全部离开才停播
+    await wrapper.find('.cover').trigger('mouseleave')
+    expect(wrapper.find('.cycle-layer').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('键盘聚焦保持时鼠标移开不停播', async () => {
+    const covers = makeCovers('s', 3)
+    const wrapper = mountCard(
+      makeModel('m1', {
+        cover: covers[0].path,
+        covers,
+        coverUrl: 'mvimg://thumb/s0.png',
+      }),
+    )
+    await wrapper.find('.model-card').trigger('focus')
+    await wrapper.find('.cover').trigger('mouseenter')
+    await vi.advanceTimersByTimeAsync(HOVER_DELAY)
+    expect(currentCycleSrc(wrapper)).toBe(covers[1].url)
+    // 鼠标移开但焦点仍在卡片：轮播继续推进
+    await wrapper.find('.cover').trigger('mouseleave')
+    await vi.advanceTimersByTimeAsync(CYCLE_INTERVAL)
+    expect(currentCycleSrc(wrapper)).toBe(covers[2].url)
+    // 焦点也移走：停播
+    await wrapper.find('.model-card').trigger('blur')
     expect(wrapper.find('.cycle-layer').exists()).toBe(false)
     wrapper.unmount()
   })
