@@ -8,7 +8,7 @@ import { isRelKeyInScope } from '../../shared/scan-dirs'
 import {
   isUnsafeModelKey,
   normalizeModelMeta,
-  normalizeStoreData,
+  normalizeStoreDataAsync,
 } from './store-meta-normalize'
 import {
   loadJournal,
@@ -100,7 +100,10 @@ export async function loadData() {
     // B1：大库 store.json 的解析移出主线程（阈值内仍在主线程，语义不变）
     const parsed = await parseJsonOffThread(text)
     // B-04：磁盘文件同样按不可信输入处理（可能由恶意备份写入或外部编辑）
-    metaState.data = normalizeStoreData(parsed)
+    // PERF-NORMALIZE：规范化按条目分片并让出事件循环——解析移出主线程后，
+    // 逐条重建元数据对象仍是 10 万条级 200ms+ 的同步阻塞，分片后启动/切库
+    // 期间主线程保持响应（输出与同步版本逐字段一致）
+    metaState.data = await normalizeStoreDataAsync(parsed)
     metaState.hasSnapshot = true
     // PERF：记录快照体积，启动后的增量合并在大库上自动放宽阈值
     metaState.snapshotBytes = Buffer.byteLength(text)
@@ -814,8 +817,11 @@ export function relinkScannedMeta(scanned, options = {}) {
 
 /* ---------------- 门面再导出（保持 './store-meta' 公共 API 不变） ---------------- */
 
-// 不可信输入规范化（备份恢复/跨库传输直接消费）
-export { normalizeStoreData } from './store-meta-normalize'
+// 不可信输入规范化（备份恢复/跨库传输直接消费；大库关键路径用分片异步版）
+export {
+  normalizeStoreData,
+  normalizeStoreDataAsync,
+} from './store-meta-normalize'
 // 落盘链（备份/退出/切库/离线重试等路径消费）
 export {
   saveStoreDeltaNow,

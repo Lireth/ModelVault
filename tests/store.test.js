@@ -27,6 +27,7 @@ import {
   loadData,
   loadSettings,
   normalizeStoreData,
+  normalizeStoreDataAsync,
   reloadCurrentRootData,
   reloadLibrarySettings,
   removeModelMeta,
@@ -273,6 +274,55 @@ describe('不可信 store.json 清洗（B-04）', () => {
       'dir/model.safetensors',
       'ok.safetensors',
     ])
+  })
+
+  it('normalizeStoreDataAsync 与同步实现逐字段一致（PERF-NORMALIZE）', async () => {
+    const models = {
+      '../evil.safetensors': { alias: 'up' },
+      'a\\b.safetensors': { alias: 'backslash' },
+      'ok.safetensors': {
+        alias: '  ok  ',
+        tags: [' 角色 ', '角色', '  '],
+        nsfw: 'yes',
+        params: { sampler: 'x'.repeat(5000), cfg: 7 },
+        covers: ['.modelvault/covers/a.webp', 42],
+      },
+    }
+    // 对象字面量的 __proto__ 只会改原型，须以自有属性构造后经 JSON 往返
+    Object.defineProperty(models, '__proto__', {
+      value: { alias: 'pwn' },
+      enumerable: true,
+      configurable: true,
+      writable: true,
+    })
+    const parsed = JSON.parse(JSON.stringify({ version: 1, models }))
+    const sync = normalizeStoreData(parsed)
+    const asyncResult = await normalizeStoreDataAsync(parsed)
+    expect(asyncResult).toEqual(sync)
+    expect(Object.keys(asyncResult.models)).toEqual(['ok.safetensors'])
+    expect(asyncResult.models['ok.safetensors'].params.sampler).toHaveLength(
+      100,
+    )
+  })
+
+  it('normalizeStoreDataAsync 在分片间让出事件循环（PERF-NORMALIZE）', async () => {
+    const models = {}
+    for (let i = 0; i < 20; i += 1) {
+      models[`m${i}.safetensors`] = { note: `n${i}` }
+    }
+    const order = []
+    // 先排一个宏任务：若规范化同步完成，结果 promise 的 then 会在微任务中
+    // 先于任何宏任务落地（done 先入列）；分片让出后宏任务必然先执行
+    setImmediate(() => order.push('immediate'))
+    const result = await normalizeStoreDataAsync(
+      { models },
+      { chunkEntries: 1 },
+    ).then((value) => {
+      order.push('done')
+      return value
+    })
+    expect(Object.keys(result.models)).toHaveLength(20)
+    expect(order[0]).toBe('immediate')
   })
 
   it('磁盘加载时剔除危险键，后续保存也不会把危险键写回', async () => {

@@ -17,7 +17,7 @@ import { isDeltaBatchName } from './store-meta-journal'
 import {
   flushStoreSaveBounded,
   getModelMeta,
-  normalizeStoreData,
+  normalizeStoreDataAsync,
   removeModelMeta,
 } from './store-meta'
 import { getSettings } from './store-settings'
@@ -313,10 +313,12 @@ async function readTargetStore(targetRoot) {
   }
   try {
     // B-04：磁盘文件同样按不可信输入处理（与 loadData 的损坏口径一致：
-    // 解析与清洗任一失败均视为损坏，normalizeStoreData 本身不抛异常）。
+    // 解析与清洗任一失败均视为损坏，normalizeStoreDataAsync 本身不抛异常）。
     // B1/P0-4：大库 store.json 的解析移出主线程（阈值内仍在主线程，
-    // 语义不变）——数十 MB 元数据不再冻结主进程数百 ms 到秒级
-    return normalizeStoreData(await parseJsonOffThread(text))
+    // 语义不变）——数十 MB 元数据不再冻结主进程数百 ms 到秒级；
+    // PERF-NORMALIZE：规范化分片让出事件循环，跨库传输读取目标库标注期间
+    // 主线程保持响应
+    return await normalizeStoreDataAsync(await parseJsonOffThread(text))
   } catch (err) {
     throw new Error(
       `目标库元数据文件损坏，无法解析: ${file} ${errorMessage(err)}`,

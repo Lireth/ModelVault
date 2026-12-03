@@ -14,7 +14,7 @@ import {
   getCurrentRoot,
   getModelMeta,
   normalizeLibrarySettings,
-  normalizeStoreData,
+  normalizeStoreDataAsync,
   saveLibrarySettings,
   setModelMeta,
   beginRootReloadWindow,
@@ -238,7 +238,9 @@ async function restoreLibraryLocked(
     // store.json 的键与字段必须按与磁盘加载相同的规则清洗（原型污染/超大字段）
     // B1：大库备份内的 store.json（上限 256MB）解析移出主线程
     const parsed = await parseJsonOffThread(storeText)
-    const sanitized = normalizeStoreData(parsed)
+    // PERF-NORMALIZE：规范化分片让出事件循环（与 loadData 同一实现口径），
+    // 恢复期间主进程不再因逐条重建元数据而出现数百毫秒长任务
+    const sanitized = await normalizeStoreDataAsync(parsed)
     // O6：规范化结果的序列化同样移出主线程——大库 store.json（上限 256MB）
     // 的 stringify 在主线程会持续占用事件循环数百 ms 到秒级；紧凑格式与
     // 缩进格式语义等价，仅磁盘字节差异
@@ -403,7 +405,8 @@ async function restorePartialLibrary(root, filePath, manifest) {
       const parsed = await parseJsonOffThread(
         new TextDecoder().decode(storeBytes),
       )
-      const sanitized = normalizeStoreData(parsed)
+      // PERF-NORMALIZE：分区恢复的清洗同样分片让出事件循环
+      const sanitized = await normalizeStoreDataAsync(parsed)
       const stamp = Date.now()
       const backupPath = await snapshotSelectiveStore(root, stamp)
 
