@@ -35,6 +35,7 @@ import {
   setWarmupProgressListener,
   whenWarmupIdle,
 } from '../src/main/services/hash-warmup'
+import { getGroupSweepBuildsForTests } from '../src/main/services/hash-warmup/size-index'
 import {
   getModelMeta,
   loadData,
@@ -613,6 +614,72 @@ describe('哈希预热策略（O1 体积预筛 + OP-C 两阶段查重）', () =>
     expect(computeFileHash).toHaveBeenCalledTimes(1)
     expect(computeFileHash.mock.calls[0][0]).toBe(b)
     expect(getModelMeta(a).hash).toBe(fakeHash(17))
+  })
+
+  it('candidates：同尺寸组只评估一次快指纹分组，避免逐组员重复探测（PERF-CANDIDATE）', async () => {
+    const ids = []
+    for (let i = 0; i < 6; i += 1) {
+      // 同尺寸、内容互异：六个文件互为同尺寸候选组，但指纹两两不同
+      ids.push(await makeModel(`g${i}.safetensors`, `g${i}`.repeat(256)))
+    }
+    const stats = await Promise.all(ids.map((id) => fs.stat(id)))
+    expect(new Set(stats.map((s) => s.size)).size).toBe(1)
+    computeFileHash.mockResolvedValue(fakeHash(30))
+
+    requestHashWarmup(
+      ids.map((id, i) => ({
+        id,
+        size: stats[i].size,
+        mtimeMs: stats[i].mtimeMs,
+      })),
+      { mode: 'candidates', full: true, delayMs: 0 },
+    )
+    await whenWarmupIdle()
+
+    // 旧实现：每个出队组员遍历整组并逐个 await ensureQuickFingerprint
+    // （每次先 stat）→ n 个组员约 n(n+2) 次磁盘探测；修复后每组只构建一次
+    // 指纹分组（n 次指纹检查），出队项直接查表。
+    expect(getGroupSweepBuildsForTests()).toBe(1)
+    // 行为不变：已为全组成员缓存快指纹，且指纹互异不做全量哈希
+    for (const id of ids) {
+      expect(getModelMeta(id)?.quickHash).toBeTruthy()
+    }
+    expect(computeFileHash).not.toHaveBeenCalled()
+  })
+
+  it('candidates：组指纹缓存跨请求复用，成员内容变化后刷新分桶并补算（PERF-CANDIDATE）', async () => {
+    const a = await makeModel('r1.safetensors', 'aaa'.repeat(300))
+    const b = await makeModel('r2.safetensors', 'bbb'.repeat(300))
+    const [sa, sb] = await Promise.all([fs.stat(a), fs.stat(b)])
+    computeFileHash.mockResolvedValue(fakeHash(31))
+
+    requestHashWarmup(
+      [
+        { id: a, size: sa.size, mtimeMs: sa.mtimeMs },
+        { id: b, size: sb.size, mtimeMs: sb.mtimeMs },
+      ],
+      { mode: 'candidates', full: true, delayMs: 0 },
+    )
+    await whenWarmupIdle()
+    expect(computeFileHash).not.toHaveBeenCalled()
+    expect(getGroupSweepBuildsForTests()).toBe(1)
+
+    // 把 a 改成与 b 完全相同（同尺寸、新 mtime），再次发起候选请求：
+    // 组缓存命中（不重建分组），出队时以最新 stat 刷新 a 的指纹并归入
+    // b 所在的碰撞子组
+    await fs.writeFile(a, 'bbb'.repeat(300))
+    const sa2 = await fs.stat(a)
+    requestHashWarmup([{ id: a, size: sa2.size, mtimeMs: sa2.mtimeMs }], {
+      mode: 'candidates',
+      full: false,
+      delayMs: 0,
+    })
+    await whenWarmupIdle()
+
+    expect(getGroupSweepBuildsForTests()).toBe(1)
+    expect(computeFileHash).toHaveBeenCalledTimes(2)
+    expect(getModelMeta(a).hash).toBe(fakeHash(31))
+    expect(getModelMeta(b).hash).toBe(fakeHash(31))
   })
 
   it('未知策略值回退 full（服务层兼容既有调用方）', async () => {
