@@ -237,6 +237,82 @@ describe('copy 模式', () => {
     expect(await fs.access(coverSrc).then(() => true)).toBe(true)
   })
 
+  it('多模型多封面批量准备：全部复制且同名目标不覆盖（PERF-TRANSFER）', async () => {
+    const ids = []
+    const coversByModel = []
+    for (let i = 0; i < 6; i += 1) {
+      const coverA = `.modelvault/covers/m${i}-a.png`
+      const coverB = `.modelvault/covers/m${i}-b.png`
+      for (const rel of [coverA, coverB]) {
+        const src = path.join(rootA, rel)
+        await fs.mkdir(path.dirname(src), { recursive: true })
+        await fs.writeFile(src, `cover-${i}-${path.basename(rel)}`)
+      }
+      const file = await makeSourceModel({
+        relDir: 'batch',
+        name: `m${i}.safetensors`,
+        meta: { cover: coverA, covers: [coverA, coverB] },
+      })
+      ids.push(file)
+      coversByModel.push([coverA, coverB])
+    }
+    // 目标库已存在同名封面：有界并发复制仍不得覆盖
+    const existing = path.join(rootB, '.modelvault', 'covers', 'm0-a.png')
+    await fs.mkdir(path.dirname(existing), { recursive: true })
+    await fs.writeFile(existing, 'existing-cover')
+
+    const res = await transferModelsToLibrary({
+      ids,
+      targetRoot: rootB,
+      mode: 'copy',
+    })
+    expect(res).toMatchObject({
+      transferred: 6,
+      failed: [],
+      skipped: [],
+    })
+
+    for (let i = 0; i < 6; i += 1) {
+      const covers = /** @type {string[]} */ (coversByModel[i])
+      for (const rel of covers) {
+        const dest = path.join(rootB, rel)
+        if (i === 0 && rel.endsWith('m0-a.png')) {
+          expect(await fs.readFile(dest, 'utf-8')).toBe('existing-cover')
+        } else {
+          expect(await fs.readFile(dest, 'utf-8')).toBe(
+            `cover-${i}-${path.basename(rel)}`,
+          )
+        }
+      }
+    }
+    // 全部模型的元数据照常写入目标库
+    const store = await readTargetStore()
+    for (let i = 0; i < 6; i += 1) {
+      expect(store.models[`batch/m${i}.safetensors`]).toBeTruthy()
+    }
+  })
+
+  it('封面源文件缺失仅告警，不阻断传输与元数据写入（PERF-TRANSFER）', async () => {
+    const file = await makeSourceModel({
+      relDir: 'missing-cover',
+      name: 'm.safetensors',
+      meta: {
+        cover: '.modelvault/covers/not-exist.png',
+        covers: ['.modelvault/covers/not-exist.png'],
+      },
+    })
+
+    const res = await transferModelsToLibrary({
+      ids: [file],
+      targetRoot: rootB,
+      mode: 'copy',
+    })
+
+    expect(res).toMatchObject({ transferred: 1, failed: [], skipped: [] })
+    const store = await readTargetStore()
+    expect(store.models['missing-cover/m.safetensors']).toBeTruthy()
+  })
+
   it('目标已存在同相对路径文件时跳过不覆盖', async () => {
     const file = await makeSourceModel({ relDir: 'sub', name: 'm.safetensors' })
     await fs.mkdir(path.join(rootB, 'sub'), { recursive: true })
