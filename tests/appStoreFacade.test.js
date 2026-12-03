@@ -58,6 +58,9 @@ const EXPECTED_EXPORTS = [
   'openStats',
   'closeStats',
   'saveSettings',
+  // 排序方式/方向切换单一实现（F15：工具栏下拉/方向按钮与列表表头共用）
+  'setSortBy',
+  'toggleSortAsc',
   'chooseFolder',
   'switchRoot',
   'removeRoot',

@@ -11,12 +11,15 @@ import {
   multiSelectIdSet,
   openDetail,
   selectRangeTo,
+  setSortBy,
   showContextMenu,
+  sortDirectional,
   state,
   subCategoryInfo,
   toggleFavorite,
   toggleMultiSelectMode,
   toggleSelect,
+  toggleSortAsc,
   typeInfo,
 } from '../store/appStore'
 import { useVirtualScroll } from '../composables/useVirtualScroll'
@@ -51,13 +54,17 @@ const { rootEl, startIndex, endIndex, indexById, scrollToRow, focusModel } =
     rowOfIndex: (index) => index,
   })
 
-/** 列定义：key → 表头文案与 grid 列宽（name/params 弹性，其余定宽） */
+/**
+ * 列定义：key → 表头文案、grid 列宽（name/params 弹性，其余定宽）与可排序性。
+ * sort 为该列对应的排序方式 key（SORT_OPTIONS 成员，F15 表头点击排序）；
+ * 缺省表示该列无对应排序方式（推荐参数），表头保持纯文本不可点。
+ */
 const COL_DEFS = {
-  name: { label: '名称', width: 'minmax(180px, 2.4fr)' },
-  type: { label: '分类', width: 'minmax(96px, 0.9fr)' },
-  size: { label: '大小', width: '76px' },
-  mtime: { label: '修改日期', width: '92px' },
-  rating: { label: '评分', width: '88px' },
+  name: { label: '名称', width: 'minmax(180px, 2.4fr)', sort: 'name' },
+  type: { label: '分类', width: 'minmax(96px, 0.9fr)', sort: 'type' },
+  size: { label: '大小', width: '76px', sort: 'size' },
+  mtime: { label: '修改日期', width: '92px', sort: 'mtime' },
+  rating: { label: '评分', width: '88px', sort: 'rating' },
   params: { label: '推荐参数', width: 'minmax(120px, 1.5fr)' },
 }
 
@@ -74,6 +81,40 @@ const visibleCols = computed(() => {
 const gridTemplate = computed(() =>
   visibleCols.value.map((k) => COL_DEFS[k].width).join(' '),
 )
+
+/**
+ * 表头单元格视图模型（F15）：可排序列渲染为按钮，无对应排序方式的列
+ * （推荐参数）保持纯文本。aria-sort 只对 table/columnheader 角色有效，而本
+ * 列表是 role="button" 行 + CSS grid（非真实表格），引入表格角色会与行语义
+ * 冲突；故以 aria-pressed 表达「当前排序列」，以含方向的 aria-label 表达
+ * 方向与可切换性。
+ */
+const headerCells = computed(() =>
+  visibleCols.value.map((key) => {
+    const def = COL_DEFS[key]
+    const sortKey = def.sort || ''
+    const active = Boolean(sortKey) && state.sortBy === sortKey
+    const directional = Boolean(sortKey) && sortDirectional(sortKey)
+    let hint = `按${def.label}排序`
+    if (active) {
+      hint = directional
+        ? `按${def.label}排序（当前${state.sortAsc ? '升序' : '降序'}，点击切换）`
+        : `按${def.label}排序（当前排序，固定方向不支持切换）`
+    }
+    return { key, label: def.label, sortKey, active, directional, hint }
+  }),
+)
+
+/**
+ * 表头点击排序（F15）：首次点击切到该列，再次点击同一列翻转方向。切换列时
+ * 保持当前方向（与工具栏下拉同一语义）；两处入口共享 setSortBy /
+ * toggleSortAsc，固定语义排序（按评分）的方向守卫收敛在 store 内。
+ * @param {string} sortKey 排序方式 key（无对应排序方式的列不渲染按钮）
+ */
+async function onHeaderSort(sortKey) {
+  if (state.sortBy === sortKey) await toggleSortAsc()
+  else await setSortBy(sortKey)
+}
 
 const totalHeight = computed(() => props.models.length * ROW_HEIGHT)
 
@@ -233,12 +274,39 @@ function onListKeydown(e) {
     <!-- 表头：sticky 吸附滚动容器顶部，列宽与行共用同一 grid 模板 -->
     <div class="list-header" :style="{ gridTemplateColumns: gridTemplate }">
       <span
-        v-for="key in visibleCols"
-        :key="key"
+        v-for="cell in headerCells"
+        :key="cell.key"
         class="list-header-cell"
-        :class="`col-${key}`"
-        >{{ COL_DEFS[key].label }}</span
+        :class="`col-${cell.key}`"
       >
+        <button
+          v-if="cell.sortKey"
+          class="list-header-sort"
+          :class="{ active: cell.active }"
+          :aria-pressed="cell.active"
+          :aria-label="cell.hint"
+          :title="cell.hint"
+          @click="onHeaderSort(cell.sortKey)"
+        >
+          {{ cell.label }}
+          <svg
+            v-if="cell.active && cell.directional"
+            viewBox="0 0 16 16"
+            width="10"
+            height="10"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.8"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+            aria-hidden="true"
+          >
+            <path v-if="state.sortAsc" d="M8 12.5v-9M4.5 7 8 3.5 11.5 7" />
+            <path v-else d="M8 3.5v9M4.5 9 8 12.5 11.5 9" />
+          </svg>
+        </button>
+        <template v-else>{{ cell.label }}</template>
+      </span>
     </div>
 
     <div
@@ -386,6 +454,42 @@ function onListKeydown(e) {
 .list-header-cell {
   overflow: hidden;
   white-space: nowrap;
+}
+
+/* 表头排序按钮（F15）：整格可点；负外边距抵消内边距，文字基线与纯文本表头一致 */
+.list-header-sort {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  max-width: 100%;
+  padding: 3px 6px;
+  margin: -3px -6px;
+  border: none;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  letter-spacing: inherit;
+  cursor: pointer;
+  border-radius: var(--radius-sm);
+  transition: color var(--dur-fast) var(--ease-out);
+}
+
+.list-header-sort:hover {
+  color: var(--text);
+}
+
+/* 当前排序列：强调色（固定语义排序无方向箭头，仅以颜色标示） */
+.list-header-sort.active {
+  color: var(--accent);
+}
+
+.list-header-sort:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.list-header-sort svg {
+  flex-shrink: 0;
 }
 
 .virtual-list {

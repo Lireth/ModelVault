@@ -3,10 +3,12 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import {
   filteredModels,
   saveSettings,
+  setSortBy,
   SORT_OPTIONS,
   sortDirectional,
   state,
   toggleMultiSelectMode,
+  toggleSortAsc,
 } from '../store/appStore'
 import {
   applySearchSuggestion,
@@ -30,19 +32,17 @@ import { useSearchInput } from '../composables/useSearchInput'
 
 const { searchInput, searchFieldEl, clearSearch } = useSearchInput()
 
-/** 切换排序方式：立即生效并静默持久化，重启后保持用户选择 */
+/** 切换排序方式：立即生效并静默持久化，重启后保持用户选择（F15：与列表表头共用 store 实现） */
 async function onSortChange(e) {
-  state.sortBy = e.target.value
-  await saveSettings({ sortBy: state.sortBy })
+  await setSortBy(e.target.value)
 }
 
 /** 收藏优先/按评分为固定语义排序，方向切换无意义（O1） */
 const sortDirEnabled = computed(() => sortDirectional(state.sortBy))
 
-/** 切换排序方向（U2）：翻转当前排序结果并持久化 */
+/** 切换排序方向（U2）：翻转当前排序结果并持久化（固定语义排序的守卫在 store 内） */
 async function onSortDirChange() {
-  state.sortAsc = !state.sortAsc
-  await saveSettings({ sortAsc: state.sortAsc })
+  await toggleSortAsc()
 }
 
 /** 切换列表/网格视图：立即生效并静默持久化，重启后保持用户选择 */

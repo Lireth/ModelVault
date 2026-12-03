@@ -70,6 +70,8 @@ export {
   openStats,
   closeStats,
   saveSettings,
+  setSortBy,
+  toggleSortAsc,
   chooseFolder,
   switchRoot,
   removeRoot,

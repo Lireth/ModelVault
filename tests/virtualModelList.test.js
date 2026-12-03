@@ -345,3 +345,94 @@ describe('VirtualModelList 列显隐与行内容', () => {
     wrapper.unmount()
   })
 })
+
+describe('VirtualModelList 表头点击排序（F15）', () => {
+  /** 取指定列的表头排序按钮（无对应排序方式的列不渲染按钮） */
+  function headerSortBtn(wrapper, col) {
+    return wrapper.find(`.list-header-cell.col-${col} .list-header-sort`)
+  }
+
+  it('可排序列渲染为按钮，推荐参数保持纯文本', async () => {
+    const { wrapper } = mountInScroller(makeModels(3))
+    await wrapper.vm.$nextTick()
+    for (const col of ['name', 'type', 'size', 'mtime', 'rating']) {
+      expect(headerSortBtn(wrapper, col).exists()).toBe(true)
+    }
+    expect(headerSortBtn(wrapper, 'params').exists()).toBe(false)
+    expect(wrapper.find('.list-header-cell.col-params').text()).toBe('推荐参数')
+    wrapper.unmount()
+  })
+
+  it('点击表头切换排序方式并持久化（方向保持不变）', async () => {
+    const { wrapper } = mountInScroller(makeModels(3))
+    await wrapper.vm.$nextTick()
+    state.sortAsc = false
+    await headerSortBtn(wrapper, 'size').trigger('click')
+    await settle()
+    expect(state.sortBy).toBe('size')
+    // 切换列不重置方向：与工具栏下拉同一语义
+    expect(state.sortAsc).toBe(false)
+    expect(window.api.settings.update).toHaveBeenCalledWith({ sortBy: 'size' })
+    wrapper.unmount()
+  })
+
+  it('再次点击同一列翻转方向并持久化', async () => {
+    const { wrapper } = mountInScroller(makeModels(3))
+    await wrapper.vm.$nextTick()
+    state.sortBy = 'size'
+    state.sortAsc = true
+    await headerSortBtn(wrapper, 'size').trigger('click')
+    await settle()
+    expect(state.sortBy).toBe('size')
+    expect(state.sortAsc).toBe(false)
+    expect(window.api.settings.update).toHaveBeenCalledWith({ sortAsc: false })
+    wrapper.unmount()
+  })
+
+  it('固定语义排序（按评分）重复点击不翻转方向、不写设置', async () => {
+    const { wrapper } = mountInScroller(makeModels(3))
+    await wrapper.vm.$nextTick()
+    state.sortBy = 'rating'
+    state.sortAsc = true
+    await headerSortBtn(wrapper, 'rating').trigger('click')
+    await settle()
+    expect(state.sortBy).toBe('rating')
+    expect(state.sortAsc).toBe(true)
+    expect(window.api.settings.update).not.toHaveBeenCalled()
+    // 固定语义排序无方向箭头
+    expect(headerSortBtn(wrapper, 'rating').find('svg').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('当前排序列标记 active/aria-pressed，方向写入 aria-label', async () => {
+    const { wrapper } = mountInScroller(makeModels(3))
+    await wrapper.vm.$nextTick()
+    state.sortBy = 'mtime'
+    state.sortAsc = true
+    await wrapper.vm.$nextTick()
+    const active = headerSortBtn(wrapper, 'mtime')
+    expect(active.classes()).toContain('active')
+    expect(active.attributes('aria-pressed')).toBe('true')
+    expect(active.attributes('aria-label')).toBe(
+      '按修改日期排序（当前升序，点击切换）',
+    )
+    expect(active.find('svg').exists()).toBe(true)
+    // 非当前列：无 active、无箭头、提示仅动作
+    const other = headerSortBtn(wrapper, 'size')
+    expect(other.classes()).not.toContain('active')
+    expect(other.attributes('aria-pressed')).toBe('false')
+    expect(other.attributes('aria-label')).toBe('按大小排序')
+    expect(other.find('svg').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('列隐藏时对应表头按钮一并消失', async () => {
+    const { wrapper } = mountInScroller(makeModels(3))
+    await wrapper.vm.$nextTick()
+    expect(headerSortBtn(wrapper, 'size').exists()).toBe(true)
+    state.settings.showSize = false
+    await wrapper.vm.$nextTick()
+    expect(headerSortBtn(wrapper, 'size').exists()).toBe(false)
+    wrapper.unmount()
+  })
+})
