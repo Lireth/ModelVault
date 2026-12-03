@@ -114,14 +114,19 @@ export function hasValidCachedHash(id) {
  * 文件缺失/不可读/计算失败返回 null（调用方保守回退全量判定；指纹成本仅
  * 2MB 读盘，失败不入负缓存——下轮重试代价可忽略）。
  * @param {string} id 模型绝对路径
+ * @param {import('node:fs').Stats} [knownStat] 调用方已获取的 stat（省一次 stat）
  * @returns {Promise<string|null>} 64 位十六进制快指纹
  */
-export async function ensureQuickFingerprint(id) {
-  let stat
-  try {
-    stat = await fs.stat(id)
-    if (!stat.isFile()) return null
-  } catch {
+export async function ensureQuickFingerprint(id, knownStat) {
+  let stat = knownStat
+  if (!stat) {
+    try {
+      stat = await fs.stat(id)
+      if (!stat.isFile()) return null
+    } catch {
+      return null
+    }
+  } else if (!stat.isFile()) {
     return null
   }
   const meta = getModelMeta(id)
@@ -140,6 +145,151 @@ export async function ensureQuickFingerprint(id) {
     )
     return null
   }
+}
+
+/**
+ * 尺寸组快指纹分组（PERF-CANDIDATE）：
+ * `group` 为评估时的组集合引用（身份校验），`members` 为评估时的成员快照，
+ * `fps` 为 id → 快指纹（null = 不可读），`buckets` 为指纹 → 成员列表
+ * （仅含非空指纹；长度 ≥2 才是真实碰撞候选）。
+ * @typedef {object} GroupSweep
+ * @property {Set<string>} group 评估时的同尺寸 id 集合
+ * @property {string[]} members 评估时的成员快照
+ * @property {Map<string, string|null>} fps id → 快指纹
+ * @property {Map<string, string[]>} buckets 指纹 → 成员列表
+ */
+
+/**
+ * 已完成的组指纹分组缓存（size → GroupSweep）。
+ * 每个尺寸组在当前库快照内只做一次全组指纹评估：旧实现在候选模式下对
+ * 每个出队组员遍历整组并逐个 await ensureQuickFingerprint（每次先 stat），
+ * n 个同尺寸文件产生 O(n²) 次磁盘探测；缓存后每组员出队直接查表。
+ * 成员集合变化（sizeIndex 增删，members 长度与 group.size 不一致）即重建；
+ * 全量快照（requestHashWarmup full）与测试复位时整体清空。
+ * @type {Map<number, GroupSweep>}
+ */
+const groupSweeps = new Map()
+
+/**
+ * 在途评估（并发 lane 对同一尺寸组只触发一次全组扫描）。
+ * @type {Map<number, {group: Set<string>, members: number,
+ *   promise: Promise<GroupSweep>}>}
+ */
+const groupSweepsInflight = new Map()
+
+/** 组指纹分组累计构建次数（测试观测用：同组成员未变时应只增一次） */
+let groupSweepBuilds = 0
+
+/**
+ * 构建一次全组指纹分组（调用方保证同一时刻每组只构建一次）。
+ * 成员快照同步取得，后续逐个 ensureQuickFingerprint（每个成员一次 stat，
+ * 已缓存指纹则零读盘）。
+ * @param {Set<string>} group 同尺寸 id 集合
+ * @returns {Promise<GroupSweep>} 分组结果
+ */
+async function buildGroupSweep(group) {
+  groupSweepBuilds += 1
+  const members = [...group]
+  /** @type {Map<string, string|null>} */
+  const fps = new Map()
+  /** @type {Map<string, string[]>} */
+  const buckets = new Map()
+  for (const memberId of members) {
+    const fp = await ensureQuickFingerprint(memberId)
+    fps.set(memberId, fp)
+    if (!fp) continue
+    let bucket = buckets.get(fp)
+    if (!bucket) {
+      bucket = []
+      buckets.set(fp, bucket)
+    }
+    bucket.push(memberId)
+  }
+  return { group, members, fps, buckets }
+}
+
+/**
+ * 取尺寸组的快指纹分组（每个组在成员集合未变时只评估一次）。
+ * 校验只比较组集合身份与成员数：成员增删（sizeIndex 变化）即重建；
+ * 成员替换但数量不变的极端情形由出队项的 `refreshGroupSweepMember` 刷新
+ * 自身指纹（残留的已移除同伴最多造成一次多余的全量确认，不影响正确性）。
+ * @param {number} size 文件字节数
+ * @param {Set<string>} group 同尺寸 id 集合（warmup.sizeIndex 的值）
+ * @returns {Promise<GroupSweep>} 分组结果
+ */
+export async function ensureGroupSweep(size, group) {
+  const cached = groupSweeps.get(size)
+  if (
+    cached &&
+    cached.group === group &&
+    cached.members.length === group.size
+  ) {
+    return cached
+  }
+  const inflight = groupSweepsInflight.get(size)
+  if (inflight && inflight.group === group && inflight.members === group.size) {
+    return inflight.promise
+  }
+  const promise = buildGroupSweep(group)
+    .then((sweep) => {
+      groupSweeps.set(size, sweep)
+      return sweep
+    })
+    .finally(() => {
+      const current = groupSweepsInflight.get(size)
+      if (current && current.promise === promise) {
+        groupSweepsInflight.delete(size)
+      }
+    })
+  groupSweepsInflight.set(size, { group, members: group.size, promise })
+  return promise
+}
+
+/**
+ * 以最新 stat 复核并刷新组内某成员的快指纹（文件可能在分组后被改写）：
+ * 命中缓存零读盘；指纹变化时就地更新 fps 与分桶，避免整组重新评估。
+ * @param {GroupSweep} sweep 组分组
+ * @param {string} id 成员 id
+ * @param {import('node:fs').Stats} stat 调用方已获取的最新 stat
+ * @returns {Promise<string|null>} 最新快指纹（不可读为 null）
+ */
+export async function refreshGroupSweepMember(sweep, id, stat) {
+  const prev = sweep.fps.get(id)
+  const fp = await ensureQuickFingerprint(id, stat)
+  if (fp === prev) return fp
+  if (prev) {
+    const bucket = sweep.buckets.get(prev)
+    if (bucket) {
+      const index = bucket.indexOf(id)
+      if (index >= 0) bucket.splice(index, 1)
+      if (bucket.length === 0) sweep.buckets.delete(prev)
+    }
+  }
+  sweep.fps.set(id, fp)
+  if (fp) {
+    let bucket = sweep.buckets.get(fp)
+    if (!bucket) {
+      bucket = []
+      sweep.buckets.set(fp, bucket)
+    }
+    if (!bucket.includes(id)) bucket.push(id)
+  }
+  return fp
+}
+
+/** 清空尺寸组指纹分组缓存（全量快照重建体积索引/测试复位时调用） */
+export function clearGroupSweeps() {
+  groupSweeps.clear()
+  groupSweepsInflight.clear()
+  groupSweepBuilds = 0
+}
+
+/**
+ * 组指纹分组的累计构建次数（仅供单元测试观测；生产代码严禁依赖）。
+ * @returns {number}
+ */
+export function getGroupSweepBuildsForTests() {
+  return groupSweepBuilds
 }
 
 /**

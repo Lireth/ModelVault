@@ -15,8 +15,10 @@ import {
   normalizeRequestItems,
   rememberInfo,
   hasValidCachedHash,
-  ensureQuickFingerprint,
+  ensureGroupSweep,
+  refreshGroupSweepMember,
   enqueueCollisionPeers,
+  clearGroupSweeps,
 } from './size-index'
 import { emitProgress } from './progress'
 import { computeAndCacheHash } from './compute'
@@ -182,6 +184,8 @@ export function requestHashWarmup(items, opts = {}) {
     dropQueuedBackground()
     warmup.knownInfo.clear()
     warmup.sizeIndex.clear()
+    // 体积索引已整体重建：尺寸组指纹分组缓存随之失效
+    clearGroupSweeps()
   }
   for (const item of list) rememberInfo(item.id, item.size, item.mtimeMs)
 
@@ -309,20 +313,24 @@ async function drainLane() {
         // 仅指纹相同的候选组进入阶段二（全量 SHA256 确认，中段不同的
         // 超集误报在此被正确排除）。自身指纹不可得（IO 失败）时保守回退
         // 全量判定（旧行为）。
-        const myFp = await ensureQuickFingerprint(id)
+        // PERF-CANDIDATE：组指纹每个尺寸组只评估一次并缓存（并发 lane 共享
+        // 在途评估）——旧实现逐组员遍历整组并逐个 await（每次先 stat），
+        // n 个同尺寸文件产生 O(n²) 次磁盘探测；现在出队直接查表。
+        const sweep = await ensureGroupSweep(stat.size, group)
+        // 文件可能在分组评估后被改写：以本次 stat 复核自身指纹并刷新分桶
+        const myFp = await refreshGroupSweepMember(sweep, id, stat)
         if (myFp) {
-          let collisionCount = 1
-          for (const peerId of group) {
+          const bucket = sweep.buckets.get(myFp)
+          // 指纹子组仅自身：同尺寸组内不存在内容碰撞候选，跳过全量哈希
+          if (!bucket || bucket.length < 2) continue
+          // 真实碰撞子组：为桶内尚缺有效全量哈希的同伴补入队（分组后才进入
+          // 尺寸组的补算闭环），自身继续走全量确认；pushQueue 自带去重
+          for (const peerId of bucket) {
             if (peerId === id) continue
-            if ((await ensureQuickFingerprint(peerId)) !== myFp) continue
-            collisionCount += 1
-            // 指纹相同的同伴补入队（各自 drain 轮次经同一筛选后确认全量哈希；
-            // pushQueue 自带 queued/inflight 去重），已有有效全量哈希的同伴跳过
             if (!hasValidCachedHash(peerId)) {
               pushQueue(peerId, false, 'candidates')
             }
           }
-          if (collisionCount < 2) continue
         }
       }
     }
@@ -414,6 +422,8 @@ export function resetHashWarmupForTests() {
   warmup.inflight.clear()
   warmup.knownInfo.clear()
   warmup.sizeIndex.clear()
+  // 尺寸组指纹分组缓存同属体积索引派生物，一并清空
+  clearGroupSweeps()
   warmup.consumedIds.clear()
   warmup.hashFailures.clear()
   warmup.hashFailRetryBaseMs = HASH_FAIL_RETRY_BASE_MS
