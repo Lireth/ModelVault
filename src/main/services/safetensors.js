@@ -1,4 +1,10 @@
 import fs from 'node:fs/promises'
+import logger from '../logger'
+import { errorMessage } from '../../shared/error-text'
+import {
+  parseHeaderInWorker,
+  validateHeaderInWorker,
+} from './safetensors-worker'
 
 /**
  * safetensors 头部元数据解析服务：
@@ -9,10 +15,37 @@ import fs from 'node:fs/promises'
  * - 解析结果为「自动解析信息」（autoInfo），仅供详情页展示与一键填入表单，
  *   不直接写入元数据，避免覆盖用户手动标注（保存动作始终由用户确认）；
  * - 头部异常（文件过小、长度越界、JSON 损坏）一律返回 null，静默降级不影响扫描。
+ *
+ * PERF-HEADER：超过阈值的头部（可达 16MB、14 万张量键）不再在主线程同步
+ * 解析——UTF-8 解码、JSON.parse、元信息提取与张量统计整体交给
+ * safetensors-worker，主线程只收发数 KB 的结果摘要；worker 不可用时回退
+ * 主线程解析（结果语义不变）。小头部仍在主线程解析：单次成本在毫秒级，
+ * 免去克隆与消息往返开销。
  */
 
 /** 头部长度上限：异常或超大头部（>16MB）视为不可信，直接放弃解析 */
 const MAX_HEADER_BYTES = 16 * 1024 * 1024
+
+/**
+ * 头部解析 worker 阈值（PERF-HEADER）：头部字节数达到该值时解析与健康校验
+ * 移入 worker。256KB 在主线程解析约数毫秒（远小于帧预算），而 1MB+ 的
+ * checkpoint 头部可达数十至数百毫秒；阈值以下保持主线程解析，避免为小头部
+ * 支付结构化克隆与消息往返开销。
+ */
+const HEADER_WORKER_THRESHOLD = 256 * 1024
+/** worker 阈值（测试可注入 0 强制全部走 worker） */
+let headerWorkerThreshold = HEADER_WORKER_THRESHOLD
+
+/**
+ * 注入头部解析 worker 阈值（仅供单元测试使用；生产代码严禁调用）。
+ * @param {number} [bytes] 字节阈值（0 表示全部走 worker；缺省恢复默认）
+ */
+export function setHeaderWorkerThresholdForTests(bytes) {
+  headerWorkerThreshold =
+    typeof bytes === 'number' && Number.isFinite(bytes) && bytes >= 0
+      ? Math.floor(bytes)
+      : HEADER_WORKER_THRESHOLD
+}
 
 /**
  * 大头部读取闸门（B3 内存尖峰治理）：装饰池 64 路并发首扫时，单头最大
@@ -448,6 +481,48 @@ export function parseHeaderBuffer(headerBuf) {
 }
 
 /**
+ * 头部解析调度（PERF-HEADER）：大头部交给 worker，失败回退主线程解析。
+ * 回退只发生在 worker 启动失败/崩溃/超时（基础设施故障），解析结果与
+ * 主线程实现完全一致，调用方语义不变。
+ * @param {Buffer} headerBuf 头部 JSON 字节
+ * @returns {Promise<object|null>} 解析信息；JSON 损坏或无可用内容返回 null
+ */
+async function parseHeaderForInfo(headerBuf) {
+  if (headerBuf.length < headerWorkerThreshold)
+    return parseHeaderBuffer(headerBuf)
+  try {
+    return await parseHeaderInWorker(headerBuf)
+  } catch (err) {
+    logger.warn(
+      `safetensors 头部解析线程不可用，回退主线程: ${errorMessage(err)}`,
+    )
+    return parseHeaderBuffer(headerBuf)
+  }
+}
+
+/**
+ * 健康校验调度（PERF-HEADER）：与解析同阈值。JSON 语法错误是业务结论
+ * （不健康），worker 侧以 ok=false 回传，不按线程故障处理。
+ * @param {Buffer} headerBuf 头部 JSON 字节
+ * @returns {Promise<boolean>} JSON 可解析返回 true
+ */
+async function validateHeaderForHealth(headerBuf) {
+  if (headerBuf.length < headerWorkerThreshold) {
+    JSON.parse(headerBuf.toString('utf8'))
+    return true
+  }
+  try {
+    return await validateHeaderInWorker(headerBuf)
+  } catch (err) {
+    logger.warn(
+      `safetensors 健康校验线程不可用，回退主线程: ${errorMessage(err)}`,
+    )
+    JSON.parse(headerBuf.toString('utf8'))
+    return true
+  }
+}
+
+/**
  * 循环读取直至填满缓冲或抵达文件末尾：POSIX/网络文件系统（SMB/OneDrive
  * 占位文件）单次 read 不保证读满请求字节，2-16MB 大头部尤其易短读；
  * 逐次续读直到填满，中途读到 0 字节（EOF）视为文件截断。
@@ -496,11 +571,10 @@ export async function readSafetensorsInfo(absPath) {
     return await runWithHeaderGate(headerLen, async () => {
       const headerBuf = Buffer.alloc(headerLen)
       if (!(await readFull(handle, headerBuf, 8))) return null
-      // parseHeaderBuffer 的返回类型声明为宽泛 object（info 字段 + tensorStats），
-      // 此处按结构访问须收窄类型供 checkJs 校验
+      // PERF-HEADER：大头部解析移入 worker（主线程不做同步解码/JSON/统计）
       const parsed =
         /** @type {SafetensorsInfo & {tensorStats?: TensorStats|null, expectedMinBytes?: number}|null} */ (
-          parseHeaderBuffer(headerBuf)
+          await parseHeaderForInfo(headerBuf)
         )
       const stats = parsed?.tensorStats
       if (parsed && stats && stats.dataRegionEnd > 0) {
@@ -540,8 +614,8 @@ export async function checkSafetensorsHealthy(absPath) {
     return await runWithHeaderGate(headerLen, async () => {
       const headerBuf = Buffer.alloc(headerLen)
       if (!(await readFull(handle, headerBuf, 8))) return false
-      JSON.parse(headerBuf.toString('utf8'))
-      return true
+      // PERF-HEADER：损坏大文件的 JSON 校验同样不在主线程同步执行
+      return validateHeaderForHealth(headerBuf)
     })
   } catch {
     return false

@@ -14,7 +14,13 @@ import {
   readSafetensorsInfo,
   runWithHeaderGateForTests,
   setHeaderGateForTests,
+  setHeaderWorkerThresholdForTests,
 } from '../src/main/services/safetensors'
+import {
+  parseHeaderInWorker,
+  resetSafetensorsWorkerForTests,
+  validateHeaderInWorker,
+} from '../src/main/services/safetensors-worker'
 
 /**
  * safetensors.js 单元测试（纯逻辑，无 UI）：
@@ -567,6 +573,78 @@ describe('checkSafetensorsHealthy（F6 健康检查）', () => {
       expect(await checkSafetensorsHealthy(file)).toBe(true)
     } finally {
       openSpy.mockRestore()
+      await fs.rm(dir, { recursive: true, force: true }).catch(() => {})
+    }
+  })
+})
+
+describe('大头部解析线程（PERF-HEADER）', () => {
+  /** 构造含元信息与张量的头部缓冲（不含 8 字节长度区） */
+  function buildHeaderBuffer() {
+    const header = JSON.stringify({
+      __metadata__: {
+        ss_base_model_version: 'SDXL 1.0',
+        ss_resolution: '1024x1024',
+        ss_tag_frequency: JSON.stringify({ d: { miku: 3, solo: 2 } }),
+      },
+      'model.diffusion_model.input_blocks.0.weight': {
+        dtype: 'F16',
+        shape: [4, 4],
+        data_offsets: [0, 32],
+      },
+      'conditioner.embedders.0.w': {
+        dtype: 'F16',
+        shape: [2],
+        data_offsets: [32, 36],
+      },
+    })
+    return Buffer.from(header, 'utf8')
+  }
+
+  it('worker 解析/校验与主线程实现结果一致', async () => {
+    const buf = buildHeaderBuffer()
+    // 两侧实现必须逐字段一致：worker 内联解析是主线程纯函数的镜像
+    expect(await parseHeaderInWorker(buf)).toEqual(parseHeaderBuffer(buf))
+    expect(await validateHeaderInWorker(buf)).toBe(true)
+    // 损坏 JSON：解析返回 null、校验返回 false（与主线程语义一致）
+    expect(await parseHeaderInWorker(Buffer.from('{broken'))).toBeNull()
+    expect(await validateHeaderInWorker(Buffer.from('{broken'))).toBe(false)
+  })
+
+  it('强制 worker 路径：真实文件解析与健康检查行为与主线程一致', async () => {
+    setHeaderWorkerThresholdForTests(0)
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'mv-st-worker-'))
+    try {
+      const headerBuf = buildHeaderBuffer()
+      const len = Buffer.alloc(8)
+      len.writeBigUInt64LE(BigInt(headerBuf.length))
+      const file = path.join(dir, 'worker.safetensors')
+      await fs.writeFile(
+        file,
+        Buffer.concat([len, headerBuf, Buffer.alloc(36)]),
+      )
+
+      const info = await readSafetensorsInfo(file)
+      expect(info?.baseModel).toBe('SDXL 1.0')
+      expect(info?.tensorStats).toMatchObject({
+        tensorCount: 2,
+        dtypeMain: 'F16',
+        dataRegionEnd: 36,
+      })
+      expect(info?.expectedMinBytes).toBe(8 + headerBuf.length + 36)
+      expect(await checkSafetensorsHealthy(file)).toBe(true)
+
+      // 损坏头部：解析为空、健康检查判不健康（业务结论与线程状态无关）
+      const brokenBuf = Buffer.from('{broken')
+      const brokenLen = Buffer.alloc(8)
+      brokenLen.writeBigUInt64LE(BigInt(brokenBuf.length))
+      const broken = path.join(dir, 'broken.safetensors')
+      await fs.writeFile(broken, Buffer.concat([brokenLen, brokenBuf]))
+      expect(await readSafetensorsInfo(broken)).toBeNull()
+      expect(await checkSafetensorsHealthy(broken)).toBe(false)
+    } finally {
+      setHeaderWorkerThresholdForTests()
+      await resetSafetensorsWorkerForTests()
       await fs.rm(dir, { recursive: true, force: true }).catch(() => {})
     }
   })
