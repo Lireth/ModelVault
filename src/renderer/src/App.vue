@@ -860,18 +860,32 @@ onUnmounted(() => {
   opacity: 0;
   transform: translateY(10px);
   pointer-events: none;
+  /* C31：隐藏态必须退出焦点序列与无障碍树——opacity/pointer-events 只挡视觉与
+     指针，Tab 仍会聚焦到这个不可见按钮、读屏仍会播报它。visibility:hidden 才是
+     真正不可聚焦且不暴露给辅助技术的隐藏；用 transition 延迟到淡出结束再切换，
+     既保留既有淡入淡出，也避免淡出过程中按钮提前从 Tab 序列消失。 */
+  visibility: hidden;
   transition:
     opacity var(--dur-fast) var(--ease-out),
     transform var(--dur-fast) var(--ease-out),
     color var(--dur-fast) var(--ease-out),
-    border-color var(--dur-fast) var(--ease-out);
+    border-color var(--dur-fast) var(--ease-out),
+    visibility 0s linear var(--dur-fast);
 }
 
-/* 滚动超过阈值（onContentScroll）时淡入；隐藏态拦截指针避免误触 */
+/* 滚动超过阈值（onContentScroll）时淡入；隐藏态拦截指针避免误触。
+   淡入时 visibility 立即恢复（0s），按钮在出现的第一帧即可聚焦。 */
 .back-top.visible {
   opacity: 1;
   transform: none;
   pointer-events: auto;
+  visibility: visible;
+  transition:
+    opacity var(--dur-fast) var(--ease-out),
+    transform var(--dur-fast) var(--ease-out),
+    color var(--dur-fast) var(--ease-out),
+    border-color var(--dur-fast) var(--ease-out),
+    visibility 0s linear 0s;
 }
 
 .back-top:hover {
