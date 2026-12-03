@@ -606,6 +606,47 @@ describe('拼音/模糊搜索（FEAT-07）', () => {
       done: true,
     })
   })
+
+  it('大库冷查询不同步生成全库拼音域：首帧轻量返回，分片构建后补全结果（PERF-PINYIN）', async () => {
+    await ensurePinyinEngine()
+    // 超过同步兜底上限（400）：冷查询必须走分片构建而非全库同步生成
+    const models = Array.from({ length: 1500 }, (_, i) =>
+      makeModel(`m${i}`, { name: `模型${i}` }),
+    )
+    models.push(makeModel('moon', { name: '月光宝盒' }))
+    replaceModels(models)
+    state.search = 'yueguang'
+    // 首帧不等待拼音域生成：尚未建成的模型按未命中处理，不阻塞渲染线程
+    expect(filteredModels.value.map((m) => m.id)).toEqual([])
+    // 分片构建在后续定时器片内推进，结果经版本号驱动渐进补全
+    await vi.waitFor(
+      () => {
+        expect(filteredModels.value.map((m) => m.id)).toEqual(['moon'])
+      },
+      { timeout: 5000, interval: 10 },
+    )
+  })
+
+  it('列表替换后旧列表的拼音分片构建作废，不污染新列表结果（PERF-PINYIN）', async () => {
+    await ensurePinyinEngine()
+    const oldModels = Array.from({ length: 1500 }, (_, i) =>
+      makeModel(`old${i}`, { name: `旧模型${i}` }),
+    )
+    // 目标模型放在队尾：首个分片结束后仍未建成，确保切换发生在构建中途
+    oldModels.push(makeModel('oldmoon', { name: '月光宝盒' }))
+    replaceModels(oldModels)
+    state.search = 'yueguang'
+    expect(filteredModels.value.map((m) => m.id)).toEqual([]) // 登记旧列表分片构建
+    await new Promise((resolve) => setTimeout(resolve, 0)) // 让首个分片执行
+
+    // 切库：新列表规模落入同步兜底，立即可命中，旧列表结果不得混入
+    replaceModels([makeModel('newmoon', { name: '月光宝盒' })])
+    await nextTick()
+    expect(filteredModels.value.map((m) => m.id)).toEqual(['newmoon'])
+    // 等待若干定时器片：旧列表构建已作废，结果保持稳定
+    await new Promise((resolve) => setTimeout(resolve, 60))
+    expect(filteredModels.value.map((m) => m.id)).toEqual(['newmoon'])
+  })
 })
 
 describe('可见模型谓词（OPT-03）', () => {

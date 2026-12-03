@@ -345,7 +345,20 @@ async function main() {
   const coldStartedAt = performance.now()
   void filteredModels.value
   const coldMs = performance.now() - coldStartedAt
+  // PERF-PINYIN：冷查询按「轻量首帧 + 分片补全」执行，不再同步生成全库
+  // 拼音域（本场景即测首帧成本）；预热场景前显式推进分片预构建，模拟空闲/
+  // 查询分片构建完成后的缓存命中路径
   results.push({ name: '拼音搜索（冷启动）', median: coldMs, p95: coldMs })
+  let pinyinCursor = 0
+  while (pinyinCursor < pinyinModels.length) {
+    const step = prebuildPinyinSearchIndex(pinyinModels, {
+      start: pinyinCursor,
+      max: 500,
+      budgetMs: 1_000,
+    })
+    pinyinCursor = step.next
+    if (step.done) break
+  }
 
   results.push(
     bench(
