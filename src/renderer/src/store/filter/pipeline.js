@@ -10,7 +10,7 @@ import { normalizeBaseModel } from '../../../../shared/model-categories'
 import { matchSearchFilters, parseSearchQuery } from '../search-query'
 import { keywordHit, preparePinyinSearch } from './search'
 import { visibleModels, duplicateIdSet } from './visibility'
-import { buildSortOrder, sortKeyOf } from './sorting'
+import { buildSortOrder, sortKeyScalarOf, sortKeyUsesName } from './sorting'
 
 /**
  * 筛选→排序管线（O6 自 filter.js 拆出）：过滤层（单趟分类/搜索/结构化
@@ -111,9 +111,9 @@ const filteredUnsorted = computed(() => {
  * 判定「能否复用」；仅当真正发生重排（筛选集合/排序键/排序方式变化）才
  * 重算。模型对象被整体替换但键值一致（封面/详情补全/缩略图回填等高频
  * 场景）同样命中复用，物化时取当前数组的新对象，展示不会陈旧。
- * @type {{order: number[], ids: string[], keys: Array<number|string>,
- *   hashes: string[]|null, sortBy: string, sortAsc: boolean,
- *   duplicates: boolean}|null}
+ * @type {{order: number[], ids: string[], keys: Array<number|string|undefined>,
+ *   names: string[]|null, hashes: string[]|null, sortBy: string,
+ *   sortAsc: boolean, duplicates: boolean}|null}
  */
 let sortCache = null
 
@@ -121,6 +121,7 @@ let sortCache = null
  * 上次排序结果能否整体复用：排序方式/方向/重复聚拢配置一致，且当前数组
  * 逐项 id 与排序键快照一致。要求 id 逐项相同（而非集合相同），保证稳定
  * 排序下相等键的输入顺序不变——复用结果与重新排序完全等价。
+ * 排序键按分量比对（标量位 + 名称位），命中路径不再为每个模型物化键字符串。
  * @param {Array<Record<string, any>>} src 当前未排序数组
  * @param {string} sortBy 排序方式 key
  * @param {boolean} sortAsc 排序方向
@@ -138,6 +139,7 @@ function canReuseSort(src, sortBy, sortAsc, showDuplicatesOnly) {
   ) {
     return false
   }
+  const usesName = sortKeyUsesName(sortBy)
   for (let i = 0; i < src.length; i++) {
     const cur = src[i]
     // src 为密集数组且长度已与缓存比对一致，!cur 分支不可达，仅收窄类型
@@ -145,7 +147,8 @@ function canReuseSort(src, sortBy, sortAsc, showDuplicatesOnly) {
     if (cached.ids[i] !== cur.id) return false
     // 与「排序当时的键快照」比较：favorite/rating/哈希经可变覆盖映射读取，
     // 对象引用不变也可能变化，不能在比较时重新读取两侧（会互相抵消）
-    if (cached.keys[i] !== sortKeyOf(cur, sortBy)) return false
+    if (cached.keys[i] !== sortKeyScalarOf(cur, sortBy)) return false
+    if (usesName && cached.names?.[i] !== cur.name) return false
     if (showDuplicatesOnly) {
       const hash = effectiveModelHash(cur)
       // cached.duplicates === showDuplicatesOnly 已在上方校验：hashes 必非 null
@@ -176,6 +179,7 @@ export const filteredModels = computed(() => {
       order,
       ids: built.ids,
       keys: built.keys,
+      names: built.names,
       hashes: built.hashes,
       sortBy,
       sortAsc,

@@ -863,3 +863,151 @@ describe('排序结果缓存失效边界（O12 热路径锁定）', () => {
     expect(filteredModels.value.map((m) => m.id)).toEqual(['a', 'b', 'c'])
   })
 })
+
+describe('排序键分量比对（标量位 + 名称位，不物化键串）', () => {
+  /**
+   * 排序键只用于缓存复用判定，拆成标量位与名称位后必须与原「拼接串相等」
+   * 语义完全一致：名称参与比较的五种方式（最近使用/使用次数/收藏/评分/分类）
+   * 在名称变化时必须失效重排，标量变化同样必须失效；数值位方式
+   * （大小/修改时间/添加时间）的比较器不含名称，名称变化不得引入顺序漂移。
+   */
+  beforeEach(() => {
+    state.sortAsc = true
+    state.showDuplicatesOnly = false
+  })
+
+  it('名称位变化使缓存失效：同分按名称重排（rating）', () => {
+    replaceModels([
+      makeModel('a', { name: 'B', rating: 3 }),
+      makeModel('b', { name: 'A', rating: 3 }),
+    ])
+    state.sortBy = 'rating'
+    // 同分按名称：A 在前
+    expect(filteredModels.value.map((m) => m.id)).toEqual(['b', 'a'])
+    // 仅名称互换、标量（评分）与 id 均不变：必须识别为键已变化并重排
+    replaceModels([
+      makeModel('a', { name: 'A', rating: 3 }),
+      makeModel('b', { name: 'B', rating: 3 }),
+    ])
+    expect(filteredModels.value.map((m) => m.id)).toEqual(['a', 'b'])
+  })
+
+  it('名称位变化使缓存失效：同收藏态按名称重排（favorite）', () => {
+    replaceModels([
+      makeModel('a', { name: 'B', favorite: false }),
+      makeModel('b', { name: 'A', favorite: false }),
+    ])
+    state.sortBy = 'favorite'
+    expect(filteredModels.value.map((m) => m.id)).toEqual(['b', 'a'])
+    replaceModels([
+      makeModel('a', { name: 'A', favorite: false }),
+      makeModel('b', { name: 'B', favorite: false }),
+    ])
+    expect(filteredModels.value.map((m) => m.id)).toEqual(['a', 'b'])
+  })
+
+  it('名称位变化使缓存失效：同使用次数按名称重排（openCount）', () => {
+    replaceModels([
+      makeModel('a', { name: 'B', openCount: 2 }),
+      makeModel('b', { name: 'A', openCount: 2 }),
+    ])
+    state.sortBy = 'openCount'
+    expect(filteredModels.value.map((m) => m.id)).toEqual(['b', 'a'])
+    replaceModels([
+      makeModel('a', { name: 'A', openCount: 2 }),
+      makeModel('b', { name: 'B', openCount: 2 }),
+    ])
+    expect(filteredModels.value.map((m) => m.id)).toEqual(['a', 'b'])
+  })
+
+  it('名称位变化使缓存失效：同最近使用时间按名称重排（lastOpened）', () => {
+    const at = 1_700_000_000_000
+    replaceModels([
+      makeModel('a', { name: 'B', lastOpenedAt: at }),
+      makeModel('b', { name: 'A', lastOpenedAt: at }),
+    ])
+    state.sortBy = 'lastOpened'
+    expect(filteredModels.value.map((m) => m.id)).toEqual(['b', 'a'])
+    replaceModels([
+      makeModel('a', { name: 'A', lastOpenedAt: at }),
+      makeModel('b', { name: 'B', lastOpenedAt: at }),
+    ])
+    expect(filteredModels.value.map((m) => m.id)).toEqual(['a', 'b'])
+  })
+
+  it('名称位变化使缓存失效：同分类内按名称重排（type）', () => {
+    replaceModels([
+      makeModel('a', { name: 'B', type: 'lora' }),
+      makeModel('b', { name: 'A', type: 'lora' }),
+    ])
+    state.sortBy = 'type'
+    expect(filteredModels.value.map((m) => m.id)).toEqual(['b', 'a'])
+    replaceModels([
+      makeModel('a', { name: 'A', type: 'lora' }),
+      makeModel('b', { name: 'B', type: 'lora' }),
+    ])
+    expect(filteredModels.value.map((m) => m.id)).toEqual(['a', 'b'])
+  })
+
+  it('标量位变化使缓存失效（rating 经覆盖映射）', () => {
+    replaceModels([
+      makeModel('a', { name: 'A', rating: 1 }),
+      makeModel('b', { name: 'B', rating: 5 }),
+    ])
+    state.sortBy = 'rating'
+    expect(filteredModels.value.map((m) => m.id)).toEqual(['b', 'a'])
+    setMetaOverride('a', { rating: 5 })
+    // 同分按名称：A 在前
+    expect(filteredModels.value.map((m) => m.id)).toEqual(['a', 'b'])
+  })
+
+  it('数值位方式不引入名称依赖：名称变化不产生顺序漂移（size/mtime/added）', () => {
+    for (const sortBy of ['size', 'mtime', 'added']) {
+      replaceModels([
+        makeModel('a', { name: 'B', size: 300, mtimeMs: 300, ctimeMs: 300 }),
+        makeModel('b', { name: 'A', size: 100, mtimeMs: 100, ctimeMs: 100 }),
+      ])
+      state.sortBy = sortBy
+      const before = filteredModels.value.map((m) => m.id)
+      expect(before, sortBy).toEqual(['a', 'b'])
+      // 名称互换：比较器不含名称，稳定排序保持输入顺序，不得重排
+      replaceModels([
+        makeModel('a', { name: 'A', size: 300, mtimeMs: 300, ctimeMs: 300 }),
+        makeModel('b', { name: 'B', size: 100, mtimeMs: 100, ctimeMs: 100 }),
+      ])
+      expect(
+        filteredModels.value.map((m) => m.id),
+        sortBy,
+      ).toEqual(before)
+    }
+  })
+
+  it('未知分类的 type 标量位为 undefined：同组按名称排序且不抛错', () => {
+    replaceModels([
+      makeModel('a', { name: 'B', type: 'unknown-kind' }),
+      makeModel('b', { name: 'A', type: 'unknown-kind' }),
+    ])
+    state.sortBy = 'type'
+    expect(filteredModels.value.map((m) => m.id)).toEqual(['b', 'a'])
+    replaceModels([
+      makeModel('a', { name: 'A', type: 'unknown-kind' }),
+      makeModel('b', { name: 'B', type: 'unknown-kind' }),
+    ])
+    expect(filteredModels.value.map((m) => m.id)).toEqual(['a', 'b'])
+  })
+
+  it('对象整体替换且两分量均未变时仍命中复用（物化取新对象）', () => {
+    replaceModels([
+      makeModel('a', { name: 'A', rating: 3, alias: '旧A' }),
+      makeModel('b', { name: 'B', rating: 5, alias: '旧B' }),
+    ])
+    state.sortBy = 'rating'
+    expect(filteredModels.value.map((m) => m.id)).toEqual(['b', 'a'])
+    replaceModels([
+      makeModel('a', { name: 'A', rating: 3, alias: '新A' }),
+      makeModel('b', { name: 'B', rating: 5, alias: '新B' }),
+    ])
+    expect(filteredModels.value.map((m) => m.id)).toEqual(['b', 'a'])
+    expect(filteredModels.value[0].alias).toBe('新B')
+  })
+})

@@ -97,16 +97,19 @@ function comparatorFor(sortBy) {
 }
 
 /**
- * 元素的排序键快照（PERF-SORT）：排序缓存需要保存「排序当时的键值」，而不是
- * 比较时重新读取——favorite/rating 与哈希经可变覆盖映射读取，若两侧对象
- * 共用同一覆盖状态，重新读取会把「键已变化」误判为未变化。
- * 名称参与比较的排序（收藏/评分/分类/默认）把名称并入键串，保证替换对象
- * 后名称变化同样被识别。
+ * 排序键的「标量位」（PERF-SORT）：与名称位共同构成排序键快照。
+ * 键只用于 pipeline.canReuseSort 的相等比对——排序本身由 comparatorFor 读取
+ * 实时字段完成，从不消费键值。最近使用/使用次数/收藏/评分/分类五种方式此前
+ * 把标量与名称拼成模板字符串作为键，使缓存命中路径每次重算都要为每个模型
+ * 物化一次字符串；拆成两个分量后比对只做标量与字符串引用比较，零分配。
+ *
+ * 拆分与原拼接语义等价：标量恒为数字（其字符串形式不含分隔符 \u0000），
+ * 首个分隔符必然终止标量段，故「拼接串相等」⟺「标量相等且名称相等」。
  * @param {Record<string, any>} m 模型对象
  * @param {string} sortBy 排序方式 key
- * @returns {number|string} 可比较的键快照
+ * @returns {number|string|undefined} 标量分量（未知分类的 type 顺序为 undefined）
  */
-export function sortKeyOf(m, sortBy) {
+export function sortKeyScalarOf(m, sortBy) {
   switch (sortBy) {
     case 'size':
       return m.size
@@ -115,18 +118,38 @@ export function sortKeyOf(m, sortBy) {
     case 'added':
       return addedMsOf(m)
     case 'lastOpened':
-      return `${lastOpenedAtOf(m)}\u0000${m.name}`
+      return lastOpenedAtOf(m)
     case 'openCount':
-      return `${openCountOf(m)}\u0000${m.name}`
+      return openCountOf(m)
     case 'favorite':
-      return `${effectiveFavorite(m) ? 1 : 0}\u0000${m.name}`
+      return effectiveFavorite(m) ? 1 : 0
     case 'rating':
-      return `${effectiveRating(m)}\u0000${m.name}`
+      return effectiveRating(m)
     case 'type':
-      return `${TYPE_ORDER[m.type]}\u0000${m.name}`
+      return TYPE_ORDER[m.type]
     default:
       return m.name
   }
+}
+
+/**
+ * 名称位参与排序键的排序方式（默认按名称排序时标量位即名称，不重复比较）
+ */
+const NAME_IN_KEY = new Set([
+  'lastOpened',
+  'openCount',
+  'favorite',
+  'rating',
+  'type',
+])
+
+/**
+ * 该排序方式的键是否含名称位：供缓存快照按需分配、比对名称分量
+ * @param {string} sortBy 排序方式 key
+ * @returns {boolean} 名称参与排序键时为 true
+ */
+export function sortKeyUsesName(sortBy) {
+  return NAME_IN_KEY.has(sortBy)
 }
 
 /**
@@ -143,13 +166,14 @@ export function sortKeyOf(m, sortBy) {
  * @param {string} sortBy 排序方式 key
  * @param {boolean} sortAsc 是否升序（false 时翻转方向，固定语义排序不响应）
  * @param {boolean} showDuplicatesOnly 是否按哈希聚拢重复组
- * @returns {{order: number[], ids: string[], keys: Array<number|string>,
- *   hashes: string[]|null}} 有序下标与 id/排序键快照
+ * @returns {{order: number[], ids: string[], keys: Array<number|string|undefined>,
+ *   names: string[]|null, hashes: string[]|null}} 有序下标与 id/排序键分量快照
  */
 export function buildSortOrder(src, sortBy, sortAsc, showDuplicatesOnly) {
   const order = new Array(src.length)
   const ids = new Array(src.length)
   const keys = new Array(src.length)
+  const names = sortKeyUsesName(sortBy) ? new Array(src.length) : null
   const hashes = showDuplicatesOnly ? new Array(src.length) : null
   for (let i = 0; i < src.length; i++) {
     const m = src[i]
@@ -157,7 +181,8 @@ export function buildSortOrder(src, sortBy, sortAsc, showDuplicatesOnly) {
     // src 为过滤层产出的密集数组（无空洞），!m 分支实际不可达，仅收窄类型
     if (!m) continue
     ids[i] = m.id
-    keys[i] = sortKeyOf(m, sortBy)
+    keys[i] = sortKeyScalarOf(m, sortBy)
+    if (names) names[i] = m.name
     if (hashes) hashes[i] = effectiveModelHash(m)
   }
   const compare = comparatorFor(sortBy)
@@ -181,5 +206,5 @@ export function buildSortOrder(src, sortBy, sortAsc, showDuplicatesOnly) {
       return ha < hb ? -1 : ha > hb ? 1 : 0
     })
   }
-  return { order, ids, keys, hashes }
+  return { order, ids, keys, names, hashes }
 }
