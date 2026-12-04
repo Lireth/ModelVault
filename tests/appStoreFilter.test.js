@@ -9,6 +9,7 @@ import {
   setMetaOverride,
 } from '../src/renderer/src/store/state'
 import { ensurePinyinEngine } from '../src/renderer/src/store/pinyin'
+import { prepareKeywordSearch } from '../src/renderer/src/store/filter/search'
 import {
   applyFiltersWithoutTypeLinkage,
   prebuildPinyinSearchIndex,
@@ -704,6 +705,81 @@ describe('拼音/模糊搜索（FEAT-07）', () => {
     // 等待若干定时器片：旧列表构建已作废，结果保持稳定
     await new Promise((resolve) => setTimeout(resolve, 60))
     expect(filteredModels.value.map((m) => m.id)).toEqual(['newmoon'])
+  })
+})
+
+describe('关键词预解析（PERF-KEYWORD：分词与模糊资格提升到模型循环外）', () => {
+  /**
+   * 分词结果与各 token 的模糊匹配资格是循环不变量，改为在进入模型循环前
+   * 由 prepareKeywordSearch 一次算好。本组锁定预解析产出口径（原 tokenMatches
+   * 的两道早退：长度阈值 + 形态正则）以及纯中文查询下不经拼音域的端到端行为。
+   */
+  it('预解析产出整串、token 列表与逐 token 模糊资格', () => {
+    const q = prepareKeywordSearch('diff xl 月光 s1')
+    expect(q.keyword).toBe('diff xl 月光 s1')
+    expect(q.tokens).toEqual(['diff', 'xl', '月光', 's1'])
+    // 仅长度达阈值且为英文/数字/连接符形态的 token 才允许回退模糊子序列
+    expect(q.fuzzy).toEqual([true, false, false, false])
+    expect(q.latin).toBe(true)
+  })
+
+  it('形态与长度边界：连接符/点号允许模糊，过短与中文不允许', () => {
+    const q = prepareKeywordSearch('a1b sdxl v1.0 x_y 中文词')
+    expect(q.tokens).toEqual(['a1b', 'sdxl', 'v1.0', 'x_y', '中文词'])
+    expect(q.fuzzy).toEqual([true, true, true, true, false])
+    // 长度 2 的英文 token 不达阈值
+    expect(prepareKeywordSearch('ab').fuzzy).toEqual([false])
+    expect(prepareKeywordSearch('ab').latin).toBe(true)
+  })
+
+  it('纯中文查询不启用拉丁判定；空白与空查询 token 为空', () => {
+    expect(prepareKeywordSearch('月光').latin).toBe(false)
+    expect(prepareKeywordSearch('').tokens).toEqual([])
+    expect(prepareKeywordSearch('').fuzzy).toEqual([])
+    expect(prepareKeywordSearch('   ').tokens).toEqual([])
+  })
+
+  it('中文 token 不回退模糊：是子序列但非子串的汉字不命中（不经拼音域）', () => {
+    replaceModels([
+      makeModel('moon', { name: '月光宝盒' }),
+      makeModel('other', { name: '完全无关' }),
+    ])
+    // '月盒' 与 '月宝盒' 都是「月光宝盒」的子序列但不是子串：若门禁失效
+    // （误对中文启用模糊子序列）即会命中；纯中文查询不查拼音域
+    state.search = '月盒'
+    expect(filteredModels.value.map((m) => m.id)).toEqual([])
+    state.search = '月宝盒'
+    expect(filteredModels.value.map((m) => m.id)).toEqual([])
+    // 顺序正确则按精确子串命中
+    state.search = '月光'
+    expect(filteredModels.value.map((m) => m.id)).toEqual(['moon'])
+    state.search = ''
+  })
+
+  it('多 token AND：全部 token 命中才返回；过短 token 仍按精确子串参与', () => {
+    replaceModels([
+      makeModel('cyber', { name: '赛博朋克风格' }),
+      makeModel('real', { name: '写实摄影风格' }),
+    ])
+    state.search = '赛博 风格'
+    expect(filteredModels.value.map((m) => m.id)).toEqual(['cyber'])
+    // 单字 token（长度 1，不达模糊阈值）作为精确子串参与 AND
+    state.search = '赛博 风'
+    expect(filteredModels.value.map((m) => m.id)).toEqual(['cyber'])
+    // 任一 token 未命中即排除
+    state.search = '赛博 写实'
+    expect(filteredModels.value.map((m) => m.id)).toEqual([])
+    state.search = ''
+  })
+
+  it('空白查询不过滤任何模型', () => {
+    replaceModels([
+      makeModel('a', { name: '甲' }),
+      makeModel('b', { name: '乙' }),
+    ])
+    state.search = '   '
+    expect(filteredModels.value.map((m) => m.id)).toEqual(['a', 'b'])
+    state.search = ''
   })
 })
 

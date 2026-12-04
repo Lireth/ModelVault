@@ -151,12 +151,13 @@ function pinyinHaystackForQuery(m, deferPinyin) {
  * - 登记 pinyinIndexVersion 依赖，使分片补全后结果自动重算；
  * - 大库冷缓存时登记分片构建；逐模型成本因此只剩缓存查询，不再重复读取
  *   响应式状态与做调度检查。
+ * 由 prepareKeywordSearch 统一调用（过滤派生的唯一入口）。
  * @param {string} keyword 小写查询文本
  * @returns {boolean} 是否处于「大库冷缓存延迟补全」模式：true 时未建成的
  *   拼音域首帧按未命中处理（结果由分片补全后重算）；false 表示小库同步
  *   生成或不涉及拼音，保持即时结果
  */
-export function preparePinyinSearch(keyword) {
+function preparePinyinSearch(keyword) {
   if (!pinyinReady.value || !LATIN_QUERY_RE.test(keyword)) return false
   const list = state.models
   if (
@@ -386,51 +387,70 @@ function fuzzySubsequence(hay, token) {
 }
 
 /**
- * 单 token 命中：先精确子串；英文/数字 token 长度达阈值时回退模糊子序列。
- * 中文 token 不做模糊，避免任意汉字顺序造成误命中。
+ * 单个搜索域是否命中预解析查询（PERF-KEYWORD）：整串包含优先，未命中按
+ * token AND。token 列表与各 token 的模糊匹配资格已在 prepareKeywordSearch
+ * 中算好，此处只做纯字符串匹配，不再逐模型分词或重测正则。
  * @param {string} hay 小写搜索域
- * @param {string} token 小写查询 token
+ * @param {PreparedKeywordQuery} q 预解析查询
  * @returns {boolean}
  */
-function tokenMatches(hay, token) {
-  if (hay.includes(token)) return true
-  if (token.length < FUZZY_MIN_LENGTH) return false
-  if (!FUZZY_TOKEN_RE.test(token)) return false
-  return fuzzySubsequence(hay, token)
+function haystackMatches(hay, q) {
+  if (!q.keyword) return true
+  if (hay.includes(q.keyword)) return true
+  const tokens = q.tokens
+  for (let i = 0; i < tokens.length; i++) {
+    const token = tokens[i]
+    if (hay.includes(token)) continue
+    // 不满足模糊匹配资格（过短 / 非英文数字形态）：该 token 判定为未命中
+    if (!q.fuzzy[i]) return false
+    if (!fuzzySubsequence(hay, token)) return false
+  }
+  return true
 }
 
 /**
- * 查询命中判定：整串精确子串优先；含空格时按 token AND 匹配；
- * 单 token 支持英文/拼音模糊子序列（FEAT-07）。
- * @param {string} hay 小写搜索域
- * @param {string} keyword 小写查询文本
- * @returns {boolean}
+ * 预解析的查询（循环不变量）：整串、分词结果与每个词是否允许回退模糊子序列
+ * 在整轮过滤中恒定，提升到模型循环外一次计算。
+ * @typedef {{keyword: string, tokens: string[], fuzzy: boolean[],
+ *   latin: boolean, deferPinyin: boolean}} PreparedKeywordQuery
  */
-function keywordMatches(hay, keyword) {
-  if (!keyword) return true
-  if (hay.includes(keyword)) return true
+
+/**
+ * 预解析查询并登记拼音域依赖（PERF-KEYWORD / PERF-PINYIN）：
+ * 调用方在进入模型循环前调用一次，把返回值逐模型传给 keywordHit。原先
+ * keywordHit 对每个模型各自执行 keyword.split(/\s+/) 与逐 token 的模糊匹配
+ * 正则测试，而查询在整轮遍历中不变；提升后循环内只剩字符串包含与子序列匹配。
+ * @param {string} keyword 小写查询文本
+ * @returns {PreparedKeywordQuery}
+ */
+export function prepareKeywordSearch(keyword) {
   const tokens = keyword.split(/\s+/).filter(Boolean)
-  if (tokens.length === 0) return true
-  return tokens.every((token) => tokenMatches(hay, token))
+  return {
+    keyword,
+    tokens,
+    // 与原 tokenMatches 的两道早退同一口径：长度达阈值且形态允许才可模糊
+    fuzzy: tokens.map(
+      (token) => token.length >= FUZZY_MIN_LENGTH && FUZZY_TOKEN_RE.test(token),
+    ),
+    latin: LATIN_QUERY_RE.test(keyword),
+    deferPinyin: preparePinyinSearch(keyword),
+  }
 }
 
 /**
  * 模型自由文本命中（FEAT-07）：普通搜索域优先；仅当查询含拉丁字母且
  * 普通域未命中时，再尝试拼音全拼/首字母域（引擎未就绪时自动降级）。
- * PERF-PINYIN：调用方须在关键词循环前调用一次 preparePinyinSearch，并
- * 把其返回值作为 deferPinyin 传入——大库冷缓存下未建成的拼音域首帧按
- * 未命中处理，分片补全后由版本号触发重算，避免渲染帧内同步遍历全库。
+ * PERF-KEYWORD：q 须由 prepareKeywordSearch 在模型循环前生成一次。
  * @param {Record<string, any>} m 模型对象
- * @param {string} keyword 小写查询文本
- * @param {boolean} [deferPinyin] 是否为「大库冷缓存延迟补全」模式
+ * @param {PreparedKeywordQuery} q 预解析查询
  * @returns {boolean}
  */
-export function keywordHit(m, keyword, deferPinyin = false) {
-  if (keywordMatches(searchHaystack(m), keyword)) return true
+export function keywordHit(m, q) {
+  if (haystackMatches(searchHaystack(m), q)) return true
   // 延迟补全模式由 preparePinyinSearch 保证 keyword 含拉丁字母，免逐模型重测
-  if (!deferPinyin && !LATIN_QUERY_RE.test(keyword)) return false
-  const py = pinyinHaystackForQuery(m, deferPinyin)
-  return py !== '' && keywordMatches(py, keyword)
+  if (!q.deferPinyin && !q.latin) return false
+  const py = pinyinHaystackForQuery(m, q.deferPinyin)
+  return py !== '' && haystackMatches(py, q)
 }
 
 /**
