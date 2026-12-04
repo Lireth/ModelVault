@@ -219,9 +219,24 @@ export async function batchApplyTriggers() {
 }
 
 /**
- * 批量禁用/启用（F10）：逐个调用 toggleDisabled 改名（主进程按文件独立
- * 处理，顺序执行避免同目录大量并发 rename），全部完成后重扫刷新列表
- * （文件 id 全部已变）并统一提示。禁用是可逆操作（去后缀即恢复）。
+ * 批量启用/禁用的并发上限：rename + 元数据键迁移都是轻量元数据操作，
+ * 取小并发即可把 IPC 往返与主进程校验重叠，又避免同目录大量并发改名。
+ */
+const TOGGLE_DISABLED_CONCURRENCY = 4
+
+/**
+ * 批量禁用/启用（F10）：调用 toggleDisabled 逐个改名（主进程按文件独立
+ * 处理），全部完成后重扫刷新列表（文件 id 全部已变）并统一提示。
+ * 禁用是可逆操作（去后缀即恢复）。
+ *
+ * PERF-TOGGLE：提交改为有界并发，而非逐项串行等待。主进程侧每次改名包含
+ * 归属校验、目标存在性检查、rename 与元数据键迁移，这些步骤与 IPC 往返
+ * 在串行实现中无法重叠，选中数百个模型时完成时间按数量线性叠加；改名处理
+ * 使用 file-op 维护锁，该类型允许并发持有（maintenance-lock：file-op 彼此
+ * 兼容，仅被大维护操作排除），因此并发不改变互斥语义。并发上限取小值：
+ * 同目录批量 rename 属轻量元数据操作，无需像删除那样压到 8。
+ * 语义保持不变：结果按输入顺序回填（失败明细顺序稳定）、取消后不再发起
+ * 新项（在途项完成即保留）、结束后一次局部扫描收敛。
  * @param {boolean} disabled 目标状态
  */
 export async function batchToggleDisabled(disabled) {
@@ -230,24 +245,50 @@ export async function batchToggleDisabled(disabled) {
   const generation = acquireBatchBusy()
   clearBatchFailures()
   let ok = 0
-  // B20/F3：逐项失败保留真实原因（串行循环逐个收集）
+  // B20/F3：逐项失败保留真实原因（按输入顺序回填，顺序稳定）
+  /** @type {Array<{id: string, error: any}>} */
   const failures = []
   // 陈旧目标（重扫/改名后脱离当前列表）跳过：不发起 IPC，也不误报取消
   let stale = 0
   try {
-    for (const id of ids) {
-      if (state.multiSelect.cancelRequested) break
-      if (modelIndexOf(id) === undefined) {
-        stale += 1
-        continue
+    const results = await mapWithConcurrency(
+      ids,
+      async (id) => {
+        // 取消后不再发起新项：在途项完成即保留（与旧串行实现的 break 同语义，
+        // 差别仅是并发窗口内在途的若干项会一同完成）
+        if (state.multiSelect.cancelRequested) {
+          return { id, outcome: 'skipped' }
+        }
+        if (modelIndexOf(id) === undefined) return { id, outcome: 'stale' }
+        const res = await window.api.models.toggleDisabled(id, disabled).catch(
+          /** @param {any} err */
+          (err) => ({ error: err.message }),
+        )
+        if (res && !res.error) return { id, outcome: 'ok' }
+        return {
+          id,
+          outcome: 'failed',
+          error: res?.error || '未返回结果',
+        }
+      },
+      TOGGLE_DISABLED_CONCURRENCY,
+    )
+    results.forEach((r, i) => {
+      // results 与 ids 一一对应（mapWithConcurrency 保持顺序）
+      if (r.status === 'rejected') {
+        failures.push({
+          id: /** @type {string} */ (ids[i]),
+          error: r.reason?.message || '未返回结果',
+        })
+        return
       }
-      const res = await window.api.models.toggleDisabled(id, disabled).catch(
-        /** @param {any} err */
-        (err) => ({ error: err.message }),
-      )
-      if (res && !res.error) ok += 1
-      else failures.push({ id, error: res?.error || '未返回结果' })
-    }
+      if (r.value.outcome === 'ok') ok += 1
+      else if (r.value.outcome === 'stale') stale += 1
+      else if (r.value.outcome === 'failed') {
+        failures.push({ id: r.value.id, error: r.value.error || '未返回结果' })
+      }
+      // skipped（取消后未发起）不计入任何计数：done < ids.length 触发取消提示
+    })
     if (ok > 0) {
       // id 已全部变化：收集所涉子树去重后一次局部扫描收敛（OPT-03）；
       // 取消场景同样需要刷新——已改名的部分必须同步到列表
