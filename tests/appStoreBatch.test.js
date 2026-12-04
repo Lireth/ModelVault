@@ -925,6 +925,64 @@ describe('批量取消（Esc 请求取消，串行批量提前收尾）', () => 
   })
 })
 
+describe('批量启用/禁用并发提交（PERF-TOGGLE）', () => {
+  it('有界并发：在途请求可重叠，且不超过并发窗口', async () => {
+    const ids = ['a', 'b', 'c', 'd', 'e', 'f']
+    state.models = ids.map((id) => makeModel(id))
+    state.multiSelect.ids = [...ids]
+    state.multiSelect.busy = false
+    state.scanning = true // 跳过收尾的局部扫描（该链路单独覆盖）
+    let inFlight = 0
+    let maxInFlight = 0
+    api.models.toggleDisabled.mockImplementation(async () => {
+      inFlight += 1
+      maxInFlight = Math.max(maxInFlight, inFlight)
+      await new Promise((resolve) => setTimeout(resolve, 1))
+      inFlight -= 1
+      return { ok: true }
+    })
+
+    await batchToggleDisabled(true)
+
+    expect(api.models.toggleDisabled).toHaveBeenCalledTimes(6)
+    // 逐项串行实现的在途数恒为 1；有界并发必须出现重叠，且受并发窗口约束
+    // （上限 4，调整该常量时同步更新此断言）
+    expect(maxInFlight).toBeGreaterThan(1)
+    expect(maxInFlight).toBeLessThanOrEqual(4)
+    expect(state.toasts.some((t) => t.text.includes('已禁用 6 个模型'))).toBe(
+      true,
+    )
+  })
+
+  it('失败明细按输入顺序回填（不受并发完成顺序影响）', async () => {
+    const ids = ['a', 'b', 'c', 'd']
+    state.models = ids.map((id) => makeModel(id))
+    state.multiSelect.ids = [...ids]
+    state.scanning = true
+    api.models.toggleDisabled.mockImplementation(async (id) => {
+      // 靠前的项返回更慢：明细顺序必须仍是输入顺序，而非完成顺序
+      const delay = id === 'a' ? 8 : id === 'b' ? 4 : 1
+      await new Promise((resolve) => setTimeout(resolve, delay))
+      if (id === 'a' || id === 'c') return { error: `失败-${id}` }
+      return { ok: true }
+    })
+
+    await batchToggleDisabled(true)
+
+    expect(state.multiSelect.failures?.items.map((it) => it.id)).toEqual([
+      'a',
+      'c',
+    ])
+    expect(state.multiSelect.failures?.items.map((it) => it.error)).toEqual([
+      '失败-a',
+      '失败-c',
+    ])
+    expect(
+      state.toasts.some((t) => t.text.includes('成功 2 个，失败 2 个')),
+    ).toBe(true)
+  })
+})
+
 describe('批量循环陈旧目标跳过（#54：与 civitai-queue 陈旧目标语义对齐）', () => {
   it('批量禁用：脱离当前列表的 id 跳过不发 IPC，不计失败不误报取消', async () => {
     state.models = [makeModel('a'), makeModel('b')]
