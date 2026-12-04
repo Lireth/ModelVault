@@ -80,6 +80,8 @@ const pendingIndexUpdates = new Map()
 let indexUpdateDebounceMs = INDEX_UPDATE_DEBOUNCE_MS
 /** worker 阈值（测试可注入 0 强制走 worker） */
 let indexWorkerThreshold = INDEX_WORKER_THRESHOLD
+/** 最近一次移除判定遍历的 id 映射条数（仅测试观测，见 getLastRemoveScanVisitsForTests） */
+let lastRemoveScanVisits = 0
 
 /** 索引读改写串行链（O8）：全量覆盖与增量合并不得交错丢失更新 */
 let indexChain = Promise.resolve()
@@ -766,6 +768,7 @@ export function resetIndexWriteStateForTests() {
   lastWrittenSize.clear()
   indexStates.clear()
   lastDeltaStamp = 0
+  lastRemoveScanVisits = 0
   for (const entry of pendingIndexUpdates.values()) {
     if (entry.timer) clearTimeout(entry.timer)
   }
@@ -777,6 +780,16 @@ export function resetIndexWriteStateForTests() {
 /** 当前待合并的根目录数量（仅供单元测试使用） */
 export function getQueuedIndexUpdateCountForTests() {
   return pendingIndexUpdates.size
+}
+
+/**
+ * 最近一次增量更新的移除判定遍历的 id 映射条数（仅供单元测试使用）：
+ * 仅显式 removeIds 的更新按集合直接判定，应为 0；带受影响子树时等于
+ * 当时的 id 映射规模。用于锁定「删除路径不再全表扫描」这一性能约束。
+ * @returns {number} 遍历条数
+ */
+export function getLastRemoveScanVisitsForTests() {
+  return lastRemoveScanVisits
 }
 
 /**
@@ -848,6 +861,7 @@ async function compactIndex(root) {
 export async function updateLibraryIndex(root, payload = {}) {
   if (!root || typeof root !== 'string') return false
   return serializeIndexTask(async () => {
+    lastRemoveScanVisits = 0
     try {
       const state = await ensureIndexState(root)
       if (!state) return false
@@ -873,15 +887,28 @@ export async function updateLibraryIndex(root, payload = {}) {
       // + 受影响子树内本次未出现在 upserts 的旧记录（excludeDirs 保护失败子树）。
       // 旧实现在整份模型数组上做同一判定，这里靠 id→relDir 轻量映射完成
       const remove = []
-      for (const [idLower, relDir] of state.ids) {
-        if (upsertIds.has(idLower)) continue
-        if (removeSet.has(idLower)) {
-          remove.push(idLower)
-          continue
+      if (!affectedDirs) {
+        // 仅显式 removeIds（删除/改名等）：候选集就是 removeSet，直接按集合
+        // 判定即可——原本遍历全部 id 映射时，除少量命中外其余条目都会在
+        // 「无受影响子树」分支空转，万级库下每次 delta 写入白付一次 O(n) 扫描
+        lastRemoveScanVisits = 0
+        for (const idLower of removeSet) {
+          if (upsertIds.has(idLower)) continue
+          if (state.ids.has(idLower)) remove.push(idLower)
         }
-        if (!affectedDirs) continue
-        if (excludeDirs && isRelDirInScope(relDir, excludeDirs)) continue
-        if (isRelDirInScope(relDir, affectedDirs)) remove.push(idLower)
+      } else {
+        // 子树移除：需要逐条比较 relDir，只能遍历 id 映射（excludeDirs 保护
+        // 本次读取失败、未能确认删除的子树）
+        lastRemoveScanVisits = state.ids.size
+        for (const [idLower, relDir] of state.ids) {
+          if (upsertIds.has(idLower)) continue
+          if (removeSet.has(idLower)) {
+            remove.push(idLower)
+            continue
+          }
+          if (excludeDirs && isRelDirInScope(relDir, excludeDirs)) continue
+          if (isRelDirInScope(relDir, affectedDirs)) remove.push(idLower)
+        }
       }
       if (remove.length === 0 && upserts.length === 0) return true
       // 结果条数按「现有 - 移除 + 全新 id」估算（同 id 的 upsert 是替换，不增长）

@@ -17,6 +17,7 @@ vi.mock('electron', () => ({
 import {
   INDEX_VERSION,
   flushIndexWrites,
+  getLastRemoveScanVisitsForTests,
   getQueuedIndexUpdateCountForTests,
   queueLibraryIndexUpdate,
   readLibraryIndex,
@@ -217,6 +218,41 @@ describe('updateLibraryIndex（O8 增量维护）', () => {
     ).toBe(true)
     const cached = await readLibraryIndex(root)
     expect(cached.models.map((m) => m.name)).toEqual(['keep.safetensors'])
+  })
+
+  it('仅 removeIds 的更新不遍历全库 id 映射，移除结果不变', async () => {
+    const target = model('gone.safetensors')
+    const bulk = []
+    for (let i = 0; i < 500; i++) bulk.push(model(`bulk-${i}.safetensors`))
+    await writeLibraryIndex(root, { models: [target, ...bulk] })
+
+    expect(await updateLibraryIndex(root, { removeIds: [target.id] })).toBe(
+      true,
+    )
+    // 删除路径的候选集只有 removeIds：不应再全表遍历 id 映射
+    expect(getLastRemoveScanVisitsForTests()).toBe(0)
+
+    const cached = await readLibraryIndex(root)
+    expect(cached.models).toHaveLength(500)
+    expect(cached.models.some((m) => m.name === 'gone.safetensors')).toBe(false)
+  })
+
+  it('带受影响子树的更新仍遍历 id 映射，子树移除语义不变', async () => {
+    await writeLibraryIndex(root, {
+      models: [
+        model('lora/a.safetensors', { relDir: 'lora' }),
+        model('ckpt/b.safetensors', { relDir: 'ckpt' }),
+      ],
+    })
+
+    expect(await updateLibraryIndex(root, { affectedDirs: ['lora'] })).toBe(
+      true,
+    )
+    // 子树判定需要逐条比较 relDir：遍历条数等于当时的 id 映射规模
+    expect(getLastRemoveScanVisitsForTests()).toBe(2)
+
+    const cached = await readLibraryIndex(root)
+    expect(cached.models.map((m) => m.name)).toEqual(['b.safetensors'])
   })
 
   it('upsert 已存在 id 时以新记录替换，不产生重复条目', async () => {
