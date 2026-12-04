@@ -495,6 +495,93 @@ describe('matchSearchFilters 匹配器', () => {
     // 未注入解析器：回退模型自带字段（对象值仍为未标注态）
     expect(matchSearchFilters(m1, fav)).toBe(false)
   })
+
+  it('path:/trigger: 复用模型侧小写文本缓存：同对象重复判定不串味', () => {
+    const pathLora = parseSearchQuery('path:lora').filters
+    const pathVae = parseSearchQuery('path:vae').filters
+    const m = model({ id: 'D:/Models/LoRA/a.safetensors' })
+    // 同一对象先后用两个条件判定：缓存复用不得把上一次的文本带给下一次
+    expect(matchSearchFilters(m, pathLora)).toBe(true)
+    expect(matchSearchFilters(m, pathVae)).toBe(false)
+    expect(matchSearchFilters(m, pathLora)).toBe(true)
+
+    const triggerNeon = parseSearchQuery('trigger:neon').filters
+    const triggerPortrait = parseSearchQuery('trigger:portrait').filters
+    const t = model({
+      id: 't',
+      triggerWords: 'cyberpunk, NEON',
+      autoInfo: { triggerCandidates: ['neon lights'] },
+    })
+    expect(matchSearchFilters(t, triggerNeon)).toBe(true)
+    expect(matchSearchFilters(t, triggerPortrait)).toBe(false)
+    expect(matchSearchFilters(t, triggerNeon)).toBe(true)
+  })
+
+  it('path:/trigger: 模型对象整体替换后不得命中旧缓存', () => {
+    const pathLora = parseSearchQuery('path:lora').filters
+    const pathVae = parseSearchQuery('path:vae').filters
+    const original = model({ id: 'D:/Models/LoRA/a.safetensors' })
+    expect(matchSearchFilters(original, pathLora)).toBe(true)
+    // 元素级整体替换是既有更新约定：新对象必须按自身字段重新判定
+    const moved = { ...original, id: 'D:/Models/VAE/a.safetensors' }
+    expect(matchSearchFilters(moved, pathLora)).toBe(false)
+    expect(matchSearchFilters(moved, pathVae)).toBe(true)
+    // 原对象不受替换影响
+    expect(matchSearchFilters(original, pathLora)).toBe(true)
+
+    const trigger = parseSearchQuery('trigger:neon').filters
+    const before = model({
+      id: 'x',
+      triggerWords: 'NEON',
+      autoInfo: { triggerCandidates: [] },
+    })
+    expect(matchSearchFilters(before, trigger)).toBe(true)
+    const after = {
+      ...before,
+      triggerWords: 'portrait',
+      autoInfo: { triggerCandidates: [] },
+    }
+    expect(matchSearchFilters(after, trigger)).toBe(false)
+  })
+
+  it('trigger: 候选缺失与非字符串条目不参与拼接；换行边界不跨字段误命中', () => {
+    const trigger = parseSearchQuery('trigger:neon').filters
+    // 无触发词且无候选：拼接结果为空串，不命中
+    expect(matchSearchFilters(model({}), trigger)).toBe(false)
+    expect(
+      matchSearchFilters(
+        model({ triggerWords: '', autoInfo: { triggerCandidates: [] } }),
+        trigger,
+      ),
+    ).toBe(false)
+    // 非字符串候选被过滤，不参与拼接
+    expect(
+      matchSearchFilters(
+        model({
+          triggerWords: '',
+          autoInfo: { triggerCandidates: [null, 1, 'NEON'] },
+        }),
+        trigger,
+      ),
+    ).toBe(true)
+    // 换行拼接：跨字段边界不得误命中（与旧实现一致）
+    const spanning = parseSearchQuery('trigger:"cyber punk"').filters
+    expect(
+      matchSearchFilters(
+        model({
+          triggerWords: 'cyber',
+          autoInfo: { triggerCandidates: ['punk'] },
+        }),
+        spanning,
+      ),
+    ).toBe(false)
+  })
+
+  it('path: 缺失 id 视为空串，不命中任何非空条件', () => {
+    const path = parseSearchQuery('path:lora').filters
+    expect(matchSearchFilters(model({ id: '' }), path)).toBe(false)
+    expect(matchSearchFilters(model({ id: undefined }), path)).toBe(false)
+  })
 })
 
 describe('filteredModels 集成（F3 与自由关键词/侧栏筛选叠加）', () => {

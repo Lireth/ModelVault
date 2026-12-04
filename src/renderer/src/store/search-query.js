@@ -285,6 +285,50 @@ function modelExtOf(m) {
   return dot >= 0 ? id.slice(dot + 1).toLowerCase() : ''
 }
 
+/**
+ * 模型侧小写文本缓存（按模型对象引用记忆化）：
+ * path:/trigger: 条件在过滤循环内对每个模型各判定一次，而条件文本已在
+ * parseFilter 阶段小写化，模型侧的小写化结果只取决于模型对象本身——与
+ * filter/search.js 的搜索域缓存同一手法。模型对象仅在元数据更新/批量同步/
+ * 重扫时整体替换（state.js 的浅响应约定禁止原位变异），故以对象引用为键，
+ * 对象换身后自然未命中重建，WeakMap 不阻止垃圾回收。
+ */
+const lowerIdCache = new WeakMap()
+const triggerHaystackCache = new WeakMap()
+
+/**
+ * 模型绝对路径的小写形式（path: 条件用）
+ * @param {Record<string, any>} m 模型对象
+ * @returns {string}
+ */
+function lowerIdOf(m) {
+  let cached = lowerIdCache.get(m)
+  if (cached !== undefined) return cached
+  cached = String(m.id || '').toLowerCase()
+  lowerIdCache.set(m, cached)
+  return cached
+}
+
+/**
+ * 触发词与训练标签候选的小写拼接文本（trigger: 条件用）
+ * @param {Record<string, any>} m 模型对象
+ * @returns {string}
+ */
+function triggerHaystackOf(m) {
+  let cached = triggerHaystackCache.get(m)
+  if (cached !== undefined) return cached
+  const parts = [m.triggerWords]
+  if (Array.isArray(m.autoInfo?.triggerCandidates)) {
+    parts.push(...m.autoInfo.triggerCandidates)
+  }
+  cached = parts
+    .filter((s) => typeof s === 'string' && s)
+    .join('\n')
+    .toLowerCase()
+  triggerHaystackCache.set(m, cached)
+  return cached
+}
+
 /** 单条件命中判定（与 parseFilter 的 kind 一一对应；resolveHash/resolveFlags
  * 为 O7 覆盖解析器——哈希走预热回填覆盖，标注三元组走快捷标注覆盖；
  * resolveDuplicate 为「重复组」解析器，dup: 语法经它读取当前可见重复集合）
@@ -337,9 +381,7 @@ function matchFilter(m, f, resolveHash, resolveFlags, resolveDuplicate) {
     case 'ext':
       return modelExtOf(m) === f.text
     case 'path':
-      return String(m.id || '')
-        .toLowerCase()
-        .includes(f.text)
+      return lowerIdOf(m).includes(f.text)
     case 'dup':
       return Boolean(resolveDuplicate ? resolveDuplicate(m) : false) === f.value
     case 'mtime': {
@@ -367,17 +409,8 @@ function matchFilter(m, f, resolveHash, resolveFlags, resolveDuplicate) {
       return String(m.autoInfo?.author || '')
         .toLowerCase()
         .includes(f.text)
-    case 'trigger': {
-      const parts = [m.triggerWords]
-      if (Array.isArray(m.autoInfo?.triggerCandidates)) {
-        parts.push(...m.autoInfo.triggerCandidates)
-      }
-      return parts
-        .filter((s) => typeof s === 'string' && s)
-        .join('\n')
-        .toLowerCase()
-        .includes(f.text)
-    }
+    case 'trigger':
+      return triggerHaystackOf(m).includes(f.text)
     case 'hash':
       return String(resolveHash(m) || '')
         .toLowerCase()
