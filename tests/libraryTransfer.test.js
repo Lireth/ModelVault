@@ -237,6 +237,86 @@ describe('copy 模式', () => {
     expect(await fs.access(coverSrc).then(() => true)).toBe(true)
   })
 
+  it('单个模型的多个 sidecar 全部传输：按原名镜像，缺失候选不产生文件', async () => {
+    const dir = path.join(rootA, 'multi')
+    await fs.mkdir(dir, { recursive: true })
+    const file = path.join(dir, 'm.safetensors')
+    await fs.writeFile(file, 'model-bytes')
+    // 9 个候选中实际存在 5 个：文本 / info / 三种预览图
+    const sidecars = {
+      'm.txt': 'txt-bytes',
+      'm.civitai.info': '{"trainedWords":["a"]}',
+      'm.png': 'png-bytes',
+      'm.preview.png': 'preview-bytes',
+      'm.jpg': 'jpg-bytes',
+    }
+    for (const [name, content] of Object.entries(sidecars)) {
+      await fs.writeFile(path.join(dir, name), content)
+    }
+
+    const res = await transferModelsToLibrary({
+      ids: [file],
+      targetRoot: rootB,
+      mode: 'copy',
+    })
+
+    expect(res).toMatchObject({ transferred: 1, failed: [], skipped: [] })
+    const targetDir = path.join(rootB, 'multi')
+    // 存在的 sidecar 逐个按原名镜像，内容一致（并发下不得串名）
+    for (const [name, content] of Object.entries(sidecars)) {
+      expect(await fs.readFile(path.join(targetDir, name), 'utf-8'), name).toBe(
+        content,
+      )
+    }
+    // 目标目录只有模型与实际存在的 sidecar：缺失候选不得产生任何文件
+    expect((await fs.readdir(targetDir)).sort()).toEqual(
+      ['m.safetensors', ...Object.keys(sidecars)].sort(),
+    )
+  })
+
+  it('无任何 sidecar 的模型正常传输（全部候选缺失）', async () => {
+    const file = await makeSourceModel({ name: 'bare.safetensors' })
+
+    const res = await transferModelsToLibrary({
+      ids: [file],
+      targetRoot: rootB,
+      mode: 'copy',
+    })
+
+    expect(res).toMatchObject({ transferred: 1, failed: [], skipped: [] })
+    expect(
+      await fs.readFile(path.join(rootB, 'bare.safetensors'), 'utf-8'),
+    ).toBe('model-bytes')
+    expect(await fs.readdir(rootB)).toEqual(['bare.safetensors'])
+  })
+
+  it('目标已存在同名 sidecar 时跳过不覆盖（copy 语义保持）', async () => {
+    const dir = path.join(rootA, 'keep')
+    await fs.mkdir(dir, { recursive: true })
+    const file = path.join(dir, 'm.safetensors')
+    await fs.writeFile(file, 'model-bytes')
+    await fs.writeFile(path.join(dir, 'm.txt'), 'source-txt')
+
+    const targetDir = path.join(rootB, 'keep')
+    await fs.mkdir(targetDir, { recursive: true })
+    await fs.writeFile(path.join(targetDir, 'm.txt'), 'target-txt')
+
+    const res = await transferModelsToLibrary({
+      ids: [file],
+      targetRoot: rootB,
+      mode: 'copy',
+    })
+
+    expect(res).toMatchObject({ transferred: 1, failed: [], skipped: [] })
+    // 目标已有 sidecar 不被覆盖，源保留
+    expect(await fs.readFile(path.join(targetDir, 'm.txt'), 'utf-8')).toBe(
+      'target-txt',
+    )
+    expect(await fs.readFile(path.join(dir, 'm.txt'), 'utf-8')).toBe(
+      'source-txt',
+    )
+  })
+
   it('多模型多封面批量准备：全部复制且同名目标不覆盖（PERF-TRANSFER）', async () => {
     const ids = []
     const coversByModel = []
@@ -397,6 +477,72 @@ describe('move 模式', () => {
       await fs.readFile(path.join(rootA, '.modelvault', 'store.json'), 'utf-8'),
     )
     expect(sourceStore.models['sub/m.safetensors']).toBeUndefined()
+  })
+
+  it('move 模式：多个 sidecar 一并移走，源目录不再保留', async () => {
+    const dir = path.join(rootA, 'mv')
+    await fs.mkdir(dir, { recursive: true })
+    const file = path.join(dir, 'm.safetensors')
+    await fs.writeFile(file, 'model-bytes')
+    const sidecars = {
+      'm.txt': 'txt-bytes',
+      'm.civitai.info': 'info-bytes',
+      'm.png': 'png-bytes',
+    }
+    for (const [name, content] of Object.entries(sidecars)) {
+      await fs.writeFile(path.join(dir, name), content)
+    }
+
+    const res = await transferModelsToLibrary({
+      ids: [file],
+      targetRoot: rootB,
+      mode: 'move',
+    })
+
+    expect(res).toMatchObject({ transferred: 1, mode: 'move', failed: [] })
+    // 源侧模型与全部 sidecar 均已移走
+    await expect(fs.access(file)).rejects.toThrow()
+    for (const name of Object.keys(sidecars)) {
+      await expect(fs.access(path.join(dir, name)), name).rejects.toThrow()
+    }
+    // 目标侧逐个按原名落地，内容一致
+    const targetDir = path.join(rootB, 'mv')
+    for (const [name, content] of Object.entries(sidecars)) {
+      expect(await fs.readFile(path.join(targetDir, name), 'utf-8'), name).toBe(
+        content,
+      )
+    }
+  })
+
+  it('move 模式：单个 sidecar 传输失败只告警，其余 sidecar 与模型本体照常完成', async () => {
+    const dir = path.join(rootA, 'iso')
+    await fs.mkdir(dir, { recursive: true })
+    const file = path.join(dir, 'm.safetensors')
+    await fs.writeFile(file, 'model-bytes')
+    await fs.writeFile(path.join(dir, 'm.txt'), 'txt-bytes')
+    await fs.writeFile(path.join(dir, 'm.png'), 'png-bytes')
+    // 目标侧 m.png 位置被目录占用：rename 文件到已存在目录必然失败
+    await fs.mkdir(path.join(rootB, 'iso', 'm.png'), { recursive: true })
+
+    const res = await transferModelsToLibrary({
+      ids: [file],
+      targetRoot: rootB,
+      mode: 'move',
+    })
+
+    // 模型本体仍计入成功，单个 sidecar 失败不得让整批 reject
+    expect(res).toMatchObject({ transferred: 1, mode: 'move', failed: [] })
+    expect(
+      await fs.readFile(path.join(rootB, 'iso', 'm.safetensors'), 'utf-8'),
+    ).toBe('model-bytes')
+    // 未失败的 sidecar 照常落地
+    expect(await fs.readFile(path.join(rootB, 'iso', 'm.txt'), 'utf-8')).toBe(
+      'txt-bytes',
+    )
+    // 失败的 sidecar 源文件保留（未删除）
+    expect(await fs.readFile(path.join(dir, 'm.png'), 'utf-8')).toBe(
+      'png-bytes',
+    )
   })
 
   it('文件传输失败时回滚目标元数据条目，源文件不动（先写后传配套）', async () => {
