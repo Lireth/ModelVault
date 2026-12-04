@@ -60,16 +60,15 @@ export const allDuplicateGroups = computed(() => {
  * 当前可见重复分组：从全库分组按可见成员重新收敛。
  * 组内仅剩 1 个可见成员时不再构成「可见重复」，因此不能只过滤整组，
  * 必须按成员过滤后重新判定 > 1；wastedBytes 也按可见副本重算。
+ * 可见性逐成员走 isModelVisible（与 visibleModels 同一谓词）：重复组成员
+ * 只是全库的子集，无需先为全部可见模型构建 id 集合——代价随重复组成员数
+ * 而非全库规模增长，也不再因无关模型的标注变化而重算。
  */
 export const duplicateGroups = computed(() => {
   if (state.settings?.hideNsfwModels !== true) return allDuplicateGroups.value
-  const visibleIds = new Set(visibleModels.value.map((m) => m.id))
   const groups = []
   for (const group of allDuplicateGroups.value) {
-    const models = group.models.filter(
-      /** @param {Record<string, any>} m */
-      (m) => visibleIds.has(m.id),
-    )
+    const models = group.models.filter(isModelVisible)
     if (models.length > 1) {
       groups.push({
         hash: group.hash,

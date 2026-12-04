@@ -760,6 +760,97 @@ describe('可见模型谓词（OPT-03）', () => {
   })
 })
 
+describe('可见重复分组逐成员判定（不构建全库可见 id 集合）', () => {
+  /**
+   * 开关开启时按成员走 isModelVisible 收敛：结果必须与「全库可见 id 集合 +
+   * 逐组 has」完全一致，含 wastedBytes 按可见副本重算、仅剩 1 个可见成员的
+   * 整组剔除、标注覆盖层即时生效，以及无关模型的标注变化不影响分组结果。
+   */
+  let prevHide
+
+  beforeEach(() => {
+    prevHide = state.settings.hideNsfwModels
+    state.settings.hideNsfwModels = true
+  })
+
+  afterEach(() => {
+    state.settings.hideNsfwModels = prevHide
+  })
+
+  it('成员数按可见副本重算 wastedBytes；仅剩 1 个可见成员的整组剔除', () => {
+    replaceModels([
+      makeModel('a', { nsfw: false, hash: 'h1', size: 100 }),
+      makeModel('b', { nsfw: true, hash: 'h1', size: 100 }),
+      makeModel('c', { nsfw: false, hash: 'h1', size: 100 }),
+      makeModel('d', { nsfw: false, hash: 'h2', size: 50 }),
+      makeModel('e', { nsfw: true, hash: 'h2', size: 50 }),
+    ])
+    // h1：3 成员中 1 个 NSFW → 2 个可见副本，wastedBytes = 100 × 1
+    // h2：2 成员中 1 个 NSFW → 仅剩 1 个可见成员，整组剔除
+    expect(duplicateGroups.value).toHaveLength(1)
+    expect(duplicateGroups.value[0].hash).toBe('h1')
+    expect(duplicateGroups.value[0].models.map((m) => m.id)).toEqual(['a', 'c'])
+    expect(duplicateGroups.value[0].wastedBytes).toBe(100)
+    expect(duplicateWastedBytes.value).toBe(100)
+    // 全库口径不受隐藏开关影响
+    expect(allDuplicateGroups.value).toHaveLength(2)
+  })
+
+  it('标注覆盖层的 NSFW 变更即时生效（对象引用不变）', () => {
+    replaceModels([
+      makeModel('a', { nsfw: false, hash: 'h1', size: 100 }),
+      makeModel('b', { nsfw: false, hash: 'h1', size: 100 }),
+    ])
+    expect(duplicateGroups.value).toHaveLength(1)
+    expect(duplicateGroups.value[0].wastedBytes).toBe(100)
+    // b 经覆盖层标记为 NSFW：组内仅剩 1 个可见成员 → 整组剔除
+    setMetaOverride('b', { nsfw: true })
+    expect(duplicateGroups.value).toHaveLength(0)
+    // 取消覆盖后恢复
+    setMetaOverride('b', { nsfw: false })
+    expect(duplicateGroups.value).toHaveLength(1)
+  })
+
+  it('无关模型（非重复组成员）的标注变化不改变分组结果', () => {
+    replaceModels([
+      makeModel('a', { nsfw: false, hash: 'h1', size: 100 }),
+      makeModel('b', { nsfw: false, hash: 'h1', size: 100 }),
+      makeModel('solo', { nsfw: false, hash: 'h9', size: 10 }),
+    ])
+    const before = duplicateGroups.value.map((g) => ({
+      hash: g.hash,
+      ids: g.models.map((m) => m.id),
+      wastedBytes: g.wastedBytes,
+    }))
+    expect(before).toEqual([{ hash: 'h1', ids: ['a', 'b'], wastedBytes: 100 }])
+    // 唯一哈希的模型不在任何重复组内：其可见性变化不得影响分组
+    setMetaOverride('solo', { nsfw: true })
+    expect(
+      duplicateGroups.value.map((g) => ({
+        hash: g.hash,
+        ids: g.models.map((m) => m.id),
+        wastedBytes: g.wastedBytes,
+      })),
+    ).toEqual(before)
+  })
+
+  it('关闭隐藏开关时与全库分组一致（含对象引用复用）', () => {
+    replaceModels([
+      makeModel('a', { nsfw: false, hash: 'h1', size: 100 }),
+      makeModel('b', { nsfw: true, hash: 'h1', size: 100 }),
+    ])
+    // 开关开启：h1 仅剩 a 一个可见成员 → 整组剔除
+    expect(duplicateGroups.value).toHaveLength(0)
+    state.settings.hideNsfwModels = false
+    // 开关关闭：直接复用全库分组（同一引用，零额外分配）
+    expect(duplicateGroups.value).toBe(allDuplicateGroups.value)
+    expect(duplicateGroups.value[0].models.map((m) => m.id)).toEqual(['a', 'b'])
+    // 重新开启后按可见成员收敛：h1 仅剩 a 一个可见成员 → 整组剔除
+    state.settings.hideNsfwModels = true
+    expect(duplicateGroups.value).toHaveLength(0)
+  })
+})
+
 describe('疑似损坏筛选（FEAT-01）', () => {
   it('仅保留 suspect=true 的模型；关闭后恢复全量；可与搜索语法叠加', () => {
     replaceModels([
