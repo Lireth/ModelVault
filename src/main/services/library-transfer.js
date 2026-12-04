@@ -5,7 +5,7 @@ import logger from '../logger'
 import { atomicWriteFile } from './atomic-write'
 import { parseJsonOffThread, serializeJsonOffThread } from './json-serializer'
 import { runMaintenance } from './maintenance-lock'
-import { sidecarFilesFor } from './scanner'
+import { statSidecarSet } from './scanner'
 import { getCurrentRoot, toRelKey } from './store-paths'
 import {
   isPathRealWithin,
@@ -383,6 +383,11 @@ async function moveFile(src, dest) {
 const TRANSFER_PROGRESS_INTERVAL_MS = 200
 /** copy 模式的文件级并发（OPT-18）：重叠磁盘等待；move 保持串行（语义见下） */
 const TRANSFER_COPY_CONCURRENCY = 3
+/**
+ * 单个模型内部 sidecar 的传输并发：存在的 sidecar 通常只有 0~2 个，
+ * 小并发即可重叠其 stat/复制等待，又不至于与模型级并发叠出过多在途句柄。
+ */
+const SIDECAR_TRANSFER_CONCURRENCY = 3
 
 /**
  * 向全部存活窗口广播传输进度（与 warmupProgress 同一广播模式）
@@ -583,31 +588,37 @@ export async function transferModelsToLibrary({
           await fs.copyFile(id, targetPath)
         }
         const copiedSidecars = []
-        for (const sidecar of sidecarFilesFor(id)) {
-          try {
-            await fs.access(sidecar)
-          } catch {
-            continue // sidecar 不存在，跳过
-          }
-          // sidecar 由库内 id 派生（同目录换扩展名），toRelKey 必为非空
-          const dest = path.join(
-            targetRoot,
-            /** @type {string} */ (toRelKey(sidecar)),
-          )
-          try {
-            if (transferMode === 'move') {
-              await moveFile(sidecar, dest)
-            } else {
-              await copyIfMissing(sidecar, dest)
-            }
-            copiedSidecars.push(sidecar)
-          } catch (err) {
-            // sidecar 传输失败不阻塞模型本体
-            logger.warn(
-              `sidecar 跨库传输失败（不影响模型）: ${sidecar} ${errorMessage(err)}`,
+        // sidecar 存在性由 statSidecarSet 一次并行 stat 得出：候选固定为
+        // 文本/info + 7 个预览图扩展名，绝大多数并不存在，原实现逐候选串行
+        // access 让每个模型各付 9 次串行往返。实际存在的 sidecar 再经有界
+        // 并发传输——模型级并发之外，单个模型内部也不再串行等待。
+        // 各 sidecar 相互独立（源名与目标名一一对应），并发不改变传输结果。
+        const { files: sidecarFiles, stats: sidecarStats } =
+          await statSidecarSet(id)
+        await runWithConcurrency(
+          sidecarFiles.filter((_, i) => sidecarStats[i] !== null),
+          async (sidecar) => {
+            // sidecar 由库内 id 派生（同目录换扩展名），toRelKey 必为非空
+            const dest = path.join(
+              targetRoot,
+              /** @type {string} */ (toRelKey(sidecar)),
             )
-          }
-        }
+            try {
+              if (transferMode === 'move') {
+                await moveFile(sidecar, dest)
+              } else {
+                await copyIfMissing(sidecar, dest)
+              }
+              copiedSidecars.push(sidecar)
+            } catch (err) {
+              // sidecar 传输失败不阻塞模型本体
+              logger.warn(
+                `sidecar 跨库传输失败（不影响模型）: ${sidecar} ${errorMessage(err)}`,
+              )
+            }
+          },
+          SIDECAR_TRANSFER_CONCURRENCY,
+        )
         item.copiedSidecars = copiedSidecars
         transferred.push(item)
         transferredBytes += item.size
