@@ -33,6 +33,7 @@ import {
   selectedModel,
   sortDirectional,
   state,
+  tagCounts,
   typeCounts,
 } from '../src/renderer/src/store/appStore'
 
@@ -338,6 +339,59 @@ describe('筛选与排序（filteredModels）', () => {
 
   it('typeCounts 从当前模型列表派生', () => {
     expect(typeCounts.value).toEqual({ all: 3, lora: 1, checkpoint: 1, vae: 1 })
+  })
+})
+
+describe('计数派生缓存（PERF-COUNTS）：无关字段保存不重建整表计数', () => {
+  it('tagCounts：仅改备注时复用同一 Map，标签写入新数组后重建', () => {
+    const a = makeModel('a', { tags: ['x', 'y'] })
+    replaceModels([a, makeModel('b', { tags: ['x'] })])
+    const first = tagCounts.value
+    expect(first.get('x')).toBe(2)
+
+    // 模拟 saveModelData：元素整体替换，但 tags 数组引用不变 → 复用
+    state.models[0] = { ...a, note: '改备注' }
+    expect(tagCounts.value).toBe(first)
+    expect(tagCounts.value.get('x')).toBe(2)
+
+    // 标签变更（主进程返回新数组）→ 必须重建，旧标签随之消失
+    state.models[0] = { ...state.models[0], tags: ['x', 'z'] }
+    expect(tagCounts.value).not.toBe(first)
+    expect(tagCounts.value.get('x')).toBe(2)
+    expect(tagCounts.value.get('y')).toBeUndefined()
+    expect(tagCounts.value.get('z')).toBe(1)
+  })
+
+  it('tagCounts：标签清空与整表替换同样触发重建，不残留旧计数', () => {
+    const a = makeModel('a', { tags: ['x'] })
+    replaceModels([a, makeModel('b', { tags: ['x'] })])
+    expect(tagCounts.value.get('x')).toBe(2)
+
+    // 单模型标签清空（新空数组）→ 计数减一
+    state.models[1] = { ...state.models[1], tags: [] }
+    expect(tagCounts.value.get('x')).toBe(1)
+
+    // 整表替换为更短的列表 → 长度判据失配，按新列表重建
+    state.models = [a]
+    expect(tagCounts.value.get('x')).toBe(1)
+  })
+
+  it('typeCounts：非类型字段变化复用同一对象，类型变化后重建', () => {
+    replaceModels([
+      makeModel('a', { type: 'lora' }),
+      makeModel('b', { type: 'checkpoint' }),
+    ])
+    const first = typeCounts.value
+    expect(first).toEqual({ all: 2, lora: 1, checkpoint: 1 })
+
+    // 备注保存（元素换身、type 不变）→ 复用同一对象，侧栏不重渲染
+    state.models[0] = { ...state.models[0], note: '改备注' }
+    expect(typeCounts.value).toBe(first)
+
+    // 重扫后 type 改变 → 重建并反映新分类
+    state.models[0] = { ...state.models[0], type: 'vae' }
+    expect(typeCounts.value).not.toBe(first)
+    expect(typeCounts.value).toEqual({ all: 2, vae: 1, checkpoint: 1 })
   })
 })
 
