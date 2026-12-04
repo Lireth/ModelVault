@@ -1,4 +1,4 @@
-import { reactive, shallowReactive } from 'vue'
+import { reactive, ref, shallowReactive, toRaw } from 'vue'
 // A-12 枚举/默认值单一来源（src/shared，渲染层经三级相对路径导入）：
 // 分类标签/排序/卡片尺寸/扫描扩展名/默认设置与主进程共用同一份纯数据定义
 import {
@@ -309,6 +309,37 @@ export const state = shallowReactive({
 const hashOverrides = reactive(new Map())
 
 /**
+ * 覆盖映射变更版本号：供 O(n) 聚合路径一次性登记依赖。
+ * 响应式映射的 `get(key)` 会为每个 key 单独登记依赖并经过集合读取拦截，
+ * 全库遍历逐模型读取时这部分常数开销与模型数成正比；改为「登记版本号
+ * 这一处依赖 + 裸映射读取」后，任意覆盖写入/删除/清空仍会使读取方失效，
+ * 失效语义不变而逐模型开销消除。
+ * 版本号必须由下方写入口原语递增——hashOverrides 为模块私有且只经这些
+ * 原语变更，因此不存在绕过版本号的写入路径。
+ */
+const hashOverrideVersion = ref(0)
+
+/** 覆盖映射写入原语（模块内唯一写入口）：写入后递增版本号 */
+function setHashOverrideEntry(id, hash) {
+  hashOverrides.set(id, hash)
+  hashOverrideVersion.value += 1
+}
+
+/** 覆盖映射删除原语（模块内唯一删除入口）：实际删除时递增版本号 */
+function deleteHashOverrideEntry(id) {
+  if (!hashOverrides.delete(id)) return false
+  hashOverrideVersion.value += 1
+  return true
+}
+
+/** 覆盖映射清空原语（模块内唯一清空入口）：确有内容时递增版本号 */
+function clearHashOverrideEntries() {
+  if (hashOverrides.size === 0) return
+  hashOverrides.clear()
+  hashOverrideVersion.value += 1
+}
+
+/**
  * 模型的有效文件哈希（覆盖优先，无覆盖回退模型自带值）
  * @param {Record<string, any>|null} [model] 模型对象
  */
@@ -318,13 +349,27 @@ export function effectiveModelHash(model) {
 }
 
 /**
+ * 有效哈希的批量读取入口（O(n) 聚合专用）：
+ * 一次性登记版本号依赖后返回裸映射读取函数，逐模型读取不再触发响应式
+ * 集合读取拦截与按 key 依赖登记。取值口径与 effectiveModelHash 完全一致
+ * （覆盖优先、无覆盖回退模型自带值），差异只在依赖登记方式。
+ * @returns {(model: Record<string, any>|null|undefined) => string}
+ */
+export function effectiveModelHashBatchReader() {
+  // 登记单一依赖：覆盖映射的任意变更都会使读取方失效
+  void hashOverrideVersion.value
+  const raw = toRaw(hashOverrides)
+  return (model) => (model ? raw.get(model.id) || model.hash || '' : '')
+}
+
+/**
  * 写入一条哈希覆盖（调用方已确认 id 属于当前列表）
  * @param {string} id 模型绝对路径
  * @param {string} hash SHA256 哈希
  */
 export function setHashOverride(id, hash) {
   if (typeof id !== 'string' || !id || typeof hash !== 'string' || !hash) return
-  hashOverrides.set(id, hash)
+  setHashOverrideEntry(id, hash)
 }
 
 /**
@@ -334,10 +379,10 @@ export function setHashOverride(id, hash) {
  */
 export function clearHashOverrides(ids = null) {
   if (!ids) {
-    hashOverrides.clear()
+    clearHashOverrideEntries()
     return
   }
-  for (const id of ids) hashOverrides.delete(id)
+  for (const id of ids) deleteHashOverrideEntry(id)
 }
 
 /**
@@ -496,7 +541,7 @@ export function replaceModels(list) {
   // 覆盖映射只对当前列表内 id 有意义：移除已不存在的条目，避免跨库切换
   // 携带旧库标注、删除模型的覆盖在重扫后复活
   for (const id of hashOverrides.keys()) {
-    if (!modelIndexById.has(id)) hashOverrides.delete(id)
+    if (!modelIndexById.has(id)) deleteHashOverrideEntry(id)
   }
   for (const id of metaOverrides.keys()) {
     if (!modelIndexById.has(id)) metaOverrides.delete(id)
@@ -566,7 +611,7 @@ export function applyModelDelta(delta) {
   rebuildModelIndex()
   // 覆盖映射与选区剪枝（与 replaceModels 同口径，仅作用于本次移除的 id）
   for (const id of removeSet) {
-    hashOverrides.delete(id)
+    deleteHashOverrideEntry(id)
     metaOverrides.delete(id)
   }
   if (state.multiSelect.ids.length > 0) {

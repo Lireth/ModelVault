@@ -1,5 +1,5 @@
 import { computed } from 'vue'
-import { state, effectiveModelHash, effectiveNsfw } from '../state'
+import { state, effectiveModelHashBatchReader, effectiveNsfw } from '../state'
 
 /**
  * 可见性与重复分组派生（O6 自 filter.js 拆出）：
@@ -34,10 +34,13 @@ export const visibleModels = computed(() => {
  * 组内可释放空间 = (成员数 - 1) × 单文件大小。
  */
 export const allDuplicateGroups = computed(() => {
+  // O(n) 聚合：一次性登记覆盖映射的版本号依赖后逐模型裸读，不再为每个 id
+  // 触发响应式集合读取拦截与按 key 依赖登记；任意覆盖变更仍会使本派生失效
+  const readHash = effectiveModelHashBatchReader()
   const byHash = new Map()
   for (const m of state.models) {
     // O7：后台预热回填走独立覆盖映射，模型对象保持引用稳定
-    const hash = effectiveModelHash(m)
+    const hash = readHash(m)
     if (!hash) continue
     const list = byHash.get(hash)
     if (list) list.push(m)

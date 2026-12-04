@@ -1,7 +1,11 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { nextTick } from 'vue'
 import {
+  applyModelDelta,
+  clearHashOverrides,
   effectiveModelHash,
+  effectiveModelHashBatchReader,
+  setHashOverride,
   setMetaOverride,
 } from '../src/renderer/src/store/state'
 import { ensurePinyinEngine } from '../src/renderer/src/store/pinyin'
@@ -848,6 +852,144 @@ describe('可见重复分组逐成员判定（不构建全库可见 id 集合）
     // 重新开启后按可见成员收敛：h1 仅剩 a 一个可见成员 → 整组剔除
     state.settings.hideNsfwModels = true
     expect(duplicateGroups.value).toHaveLength(0)
+  })
+})
+
+describe('重复分组对哈希覆盖的失效语义（版本号依赖，逐条写入口锁定）', () => {
+  /**
+   * allDuplicateGroups 改为「登记一次版本号依赖 + 裸映射读取」后，覆盖映射的
+   * 每一条写入路径都必须递增版本号，否则分组会静默陈旧。本组逐条锁定：
+   * 新增覆盖、覆盖已有 id（响应式映射的 SET 路径，size/ITERATE_KEY 依赖无法
+   * 覆盖）、定向删除、整体清空、replaceModels 剪枝、applyModelDelta 移除。
+   */
+  beforeEach(() => {
+    clearHashOverrides()
+  })
+
+  afterEach(() => {
+    clearHashOverrides()
+  })
+
+  it('新增覆盖后分组重算（ADD 路径）', () => {
+    replaceModels([
+      makeModel('a', { hash: 'h1', size: 100 }),
+      makeModel('b', { hash: 'h2', size: 100 }),
+    ])
+    expect(allDuplicateGroups.value).toHaveLength(0)
+    setHashOverride('a', 'h2')
+    expect(allDuplicateGroups.value).toHaveLength(1)
+    expect(allDuplicateGroups.value[0].models.map((m) => m.id)).toEqual([
+      'a',
+      'b',
+    ])
+  })
+
+  it('覆盖已有 id 的哈希变更后分组重算（SET 路径）', () => {
+    replaceModels([
+      makeModel('a', { hash: 'h1', size: 100 }),
+      makeModel('b', { hash: 'h2', size: 100 }),
+    ])
+    setHashOverride('a', 'h2')
+    expect(allDuplicateGroups.value).toHaveLength(1)
+    // a 已有覆盖条目：改写其值属于 SET（键数不变），仍必须触发重算
+    setHashOverride('a', 'h1')
+    expect(allDuplicateGroups.value).toHaveLength(0)
+  })
+
+  it('定向清理覆盖后分组重算（DELETE 路径）', () => {
+    replaceModels([
+      makeModel('a', { hash: '', size: 100 }),
+      makeModel('b', { hash: '', size: 100 }),
+      makeModel('c', { hash: '', size: 100 }),
+    ])
+    setHashOverride('a', 'h1')
+    setHashOverride('b', 'h1')
+    setHashOverride('c', 'h1')
+    expect(allDuplicateGroups.value[0].models.map((m) => m.id)).toEqual([
+      'a',
+      'b',
+      'c',
+    ])
+    // 逐个删除：c 回退模型自带空哈希 → 不再计入分组
+    clearHashOverrides(['c'])
+    expect(allDuplicateGroups.value[0].models.map((m) => m.id)).toEqual([
+      'a',
+      'b',
+    ])
+    clearHashOverrides(['b'])
+    // 仅剩 a 一个成员 → 不构成重复
+    expect(allDuplicateGroups.value).toHaveLength(0)
+  })
+
+  it('整体清空覆盖后分组重算（CLEAR 路径）', () => {
+    replaceModels([
+      makeModel('a', { hash: 'h1', size: 100 }),
+      makeModel('b', { hash: '', size: 100 }),
+    ])
+    setHashOverride('b', 'h1')
+    expect(allDuplicateGroups.value).toHaveLength(1)
+    clearHashOverrides()
+    // b 回退空哈希 → 不再构成重复
+    expect(allDuplicateGroups.value).toHaveLength(0)
+  })
+
+  it('replaceModels 剪枝已移除 id 的覆盖后分组重算，且覆盖不复活', () => {
+    replaceModels([
+      makeModel('a', { hash: '', size: 100 }),
+      makeModel('b', { hash: '', size: 100 }),
+    ])
+    setHashOverride('a', 'h1')
+    setHashOverride('b', 'h1')
+    expect(allDuplicateGroups.value).toHaveLength(1)
+    // 整体替换为只含 a 的列表：b 的覆盖被剪枝
+    replaceModels([makeModel('a', { hash: '', size: 100 })])
+    expect(allDuplicateGroups.value).toHaveLength(0)
+    // b 重新回到列表时其覆盖不得复活
+    replaceModels([
+      makeModel('a', { hash: '', size: 100 }),
+      makeModel('b', { hash: '', size: 100 }),
+    ])
+    expect(allDuplicateGroups.value).toHaveLength(0)
+  })
+
+  it('applyModelDelta 移除条目时同步清理覆盖并重算', () => {
+    replaceModels([
+      makeModel('a', { hash: '', size: 100 }),
+      makeModel('b', { hash: '', size: 100 }),
+      makeModel('c', { hash: '', size: 100 }),
+    ])
+    setHashOverride('a', 'h1')
+    setHashOverride('b', 'h1')
+    setHashOverride('c', 'h1')
+    expect(allDuplicateGroups.value[0].models.map((m) => m.id)).toEqual([
+      'a',
+      'b',
+      'c',
+    ])
+    applyModelDelta({ remove: ['c'] })
+    expect(allDuplicateGroups.value[0].models.map((m) => m.id)).toEqual([
+      'a',
+      'b',
+    ])
+  })
+
+  it('批量读取入口与逐模型读取口径一致（覆盖优先、回退自带值）', () => {
+    replaceModels([
+      makeModel('a', { hash: 'own-a' }),
+      makeModel('b', { hash: 'own-b' }),
+      makeModel('c', { hash: '' }),
+    ])
+    setHashOverride('a', 'override-a')
+    const read = effectiveModelHashBatchReader()
+    for (const m of state.models) {
+      expect(read(m)).toBe(effectiveModelHash(m))
+    }
+    expect(read(state.models[0])).toBe('override-a')
+    expect(read(state.models[1])).toBe('own-b')
+    expect(read(state.models[2])).toBe('')
+    // 空模型与逐模型读取同一兜底
+    expect(read(null)).toBe(effectiveModelHash(null))
+    expect(read(undefined)).toBe('')
   })
 })
 
