@@ -92,6 +92,20 @@ export function suggestTags(model, pool, { limit = MAX_TAG_SUGGESTIONS } = {}) {
     { label: '目录名包含', weight: 1, text: model.dirName || '' },
   ].filter((entry) => entry.text)
 
+  /**
+   * 语料预处理（PERF-SUGGEST，循环不变量外提）：
+   * 三段语料在整次建议计算中固定不变，而候选标签来自全库标签池。原实现把
+   * 切词与小写化留在标签池循环内，每个候选标签都要对每段语料重复执行
+   * toLowerCase/split/map/filter（池大小 × 语料数 次，且每次分配新数组）。
+   * 这里一次性算好词元集合与小写文本，循环内只做 O(1) 集合判定与子串查找。
+   */
+  const corpusIndex = corpora.map((corpus) => ({
+    label: corpus.label,
+    weight: corpus.weight,
+    tokens: new Set(tokenizeForTags(corpus.text)),
+    lowerText: corpus.text.toLowerCase(),
+  }))
+
   /** @type {Array<{tag: string, reason: string, score: number, count: number}>} */
   const suggestions = []
   for (const entry of pool) {
@@ -102,15 +116,14 @@ export function suggestTags(model, pool, { limit = MAX_TAG_SUGGESTIONS } = {}) {
     // 这类标签在任何文件名里都高频出现，建议它没有信息量
     if (STOPWORDS.has(needle)) continue
     let best = null
-    for (const corpus of corpora) {
-      const tokens = tokenizeForTags(corpus.text)
+    for (const corpus of corpusIndex) {
       // 整词命中：标签本身作为独立词元出现（英文/数字场景）
-      if (tokens.includes(needle)) {
+      if (corpus.tokens.has(needle)) {
         best = { reason: corpus.label, score: corpus.weight + 2 }
         break
       }
       // 子串命中：CJK 标签与无分隔符文本（长度 ≥ 3 才考虑，降低单字误报）
-      if (needle.length >= 3 && corpus.text.toLowerCase().includes(needle)) {
+      if (needle.length >= 3 && corpus.lowerText.includes(needle)) {
         best = { reason: corpus.label, score: corpus.weight }
       }
     }
