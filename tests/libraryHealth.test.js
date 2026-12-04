@@ -273,6 +273,53 @@ describe('repairLibraryHealth（一键修复）', () => {
     expect(trashed).toContain('orphan.jpg')
   })
 
+  it('大量孤儿封面并发移入 trash：计数准确、全部落盘、源目录清空', async () => {
+    // 数量超过 HEALTH_IO_CONCURRENCY，验证并发池下不丢、不重、不串名
+    const COUNT = 60
+    const names = Array.from(
+      { length: COUNT },
+      (_, i) => `orphan-${String(i).padStart(2, '0')}.jpg`,
+    )
+    for (const name of names) await touchCover(name)
+
+    const res = await repairLibraryHealth()
+
+    expect(res.error).toBeUndefined()
+    expect(res.repaired.movedOrphanCovers).toBe(COUNT)
+    // 源目录不再保留任何孤儿封面
+    const left = await fs.readdir(path.join(root, '.modelvault', 'covers'))
+    expect(left).toEqual([])
+    // 目标目录逐个对应原文件名（并发下名称不得错位）
+    const trashRoots = await fs.readdir(path.join(root, '.modelvault', 'trash'))
+    expect(trashRoots).toHaveLength(1)
+    const trashed = (
+      await fs.readdir(path.join(root, '.modelvault', 'trash', trashRoots[0]))
+    ).sort()
+    expect(trashed).toEqual([...names].sort())
+  })
+
+  it('孤儿封面与有效封面共存时只移动无人引用的部分', async () => {
+    const a = await touchModel('a.safetensors')
+    await touchCover('kept.jpg')
+    setModelMeta(a, {
+      covers: ['.modelvault/covers/kept.jpg'],
+      cover: '.modelvault/covers/kept.jpg',
+    })
+    const orphanNames = ['o1.jpg', 'o2.jpg', 'o3.jpg']
+    for (const name of orphanNames) await touchCover(name)
+
+    const res = await repairLibraryHealth()
+
+    expect(res.repaired.movedOrphanCovers).toBe(orphanNames.length)
+    const left = await fs.readdir(path.join(root, '.modelvault', 'covers'))
+    expect(left).toEqual(['kept.jpg'])
+    const trashRoots = await fs.readdir(path.join(root, '.modelvault', 'trash'))
+    const trashed = (
+      await fs.readdir(path.join(root, '.modelvault', 'trash', trashRoots[0]))
+    ).sort()
+    expect(trashed).toEqual([...orphanNames].sort())
+  })
+
   it('没有可修复问题时不做备份与修改', async () => {
     const a = await touchModel('ok.safetensors')
     setModelMeta(a, { note: 'ok' })

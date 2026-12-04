@@ -401,18 +401,24 @@ async function moveOrphansToTrash(root, names) {
   const stamp = new Date().toISOString().replace(/[:.]/g, '-')
   const trashDir = path.join(getDataDir(root), 'trash', `health-${stamp}`)
   await fs.mkdir(trashDir, { recursive: true })
+  // 修复全程持有维护锁，封面目录不会变化：循环外取一次即可
+  const coversDir = getCoversDir()
   let moved = 0
-  for (const name of names) {
-    try {
-      await fs.rename(
-        path.join(getCoversDir(), name),
-        path.join(trashDir, name),
-      )
-      moved += 1
-    } catch (err) {
-      logger.warn(`孤儿封面移入回收目录失败（${name}）: ${errorMessage(err)}`)
-    }
-  }
+  // 与本文件其他 IO 同一有界并发约定（OPT-13 同款）：各 rename 相互独立，
+  // 数百至数千孤儿封面不再逐个串行等待；单文件失败只记日志、不中止整批。
+  // moved 的自增在 await 之后同步完成，事件循环内无读写交错，无需额外同步。
+  await runWithConcurrency(
+    names,
+    async (name) => {
+      try {
+        await fs.rename(path.join(coversDir, name), path.join(trashDir, name))
+        moved += 1
+      } catch (err) {
+        logger.warn(`孤儿封面移入回收目录失败（${name}）: ${errorMessage(err)}`)
+      }
+    },
+    HEALTH_IO_CONCURRENCY,
+  )
   return moved
 }
 
