@@ -54,7 +54,7 @@ jobs:
       # ---------- 1. 环境准备 ----------
 
       - name: 检出代码
-        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       # Node 口径与 ci.yml 门禁腿统一（O-6）：CI 绿即出货构建环境已逐 PR
       # 验证，消除「验证环境与发布环境行为漂移」；此前「沿用 Node 22」为
