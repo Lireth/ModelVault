@@ -236,7 +236,7 @@ jobs:
       # 步骤失败导致目录不存在，仅告警不阻断 CI
       - name: 上传覆盖率报告
         if: always()
-        uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7.0.0
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: coverage-node-24
           path: coverage/
