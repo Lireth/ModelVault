@@ -319,13 +319,21 @@ const hashOverrides = reactive(new Map())
  */
 const hashOverrideVersion = ref(0)
 
-/** 覆盖映射写入原语（模块内唯一写入口）：写入后递增版本号 */
+/**
+ * 覆盖映射写入原语（模块内唯一写入口）：写入后递增版本号
+ * @param {string} id
+ * @param {string} hash
+ */
 function setHashOverrideEntry(id, hash) {
   hashOverrides.set(id, hash)
   hashOverrideVersion.value += 1
 }
 
-/** 覆盖映射删除原语（模块内唯一删除入口）：实际删除时递增版本号 */
+/**
+ * 覆盖映射删除原语（模块内唯一删除入口）：实际删除时递增版本号
+ * @param {string} id
+ * @returns {boolean}
+ */
 function deleteHashOverrideEntry(id) {
   if (!hashOverrides.delete(id)) return false
   hashOverrideVersion.value += 1

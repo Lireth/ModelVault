@@ -587,6 +587,7 @@ export async function transferModelsToLibrary({
         } else {
           await fs.copyFile(id, targetPath)
         }
+        /** @type {string[]} */
         const copiedSidecars = []
         // sidecar 存在性由 statSidecarSet 一次并行 stat 得出：候选固定为
         // 文本/info + 7 个预览图扩展名，绝大多数并不存在，原实现逐候选串行
