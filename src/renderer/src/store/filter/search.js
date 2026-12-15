@@ -399,7 +399,8 @@ function haystackMatches(hay, q) {
   if (hay.includes(q.keyword)) return true
   const tokens = q.tokens
   for (let i = 0; i < tokens.length; i++) {
-    const token = tokens[i]
+    // 循环上界即 tokens.length，索引必中
+    const token = /** @type {string} */ (tokens[i])
     if (hay.includes(token)) continue
     // 不满足模糊匹配资格（过短 / 非英文数字形态）：该 token 判定为未命中
     if (!q.fuzzy[i]) return false
