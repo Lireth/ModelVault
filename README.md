@@ -4,7 +4,7 @@
 ![Electron](https://img.shields.io/badge/Electron-45-47848F?logo=electron&logoColor=white)
 ![Vue](https://img.shields.io/badge/Vue-3.5-4FC08D?logo=vuedotjs&logoColor=white)
 ![Node](https://img.shields.io/badge/Node.js-%E2%89%A522.22-339933?logo=nodedotjs&logoColor=white)
-![Tests](https://img.shields.io/badge/tests-vitest%201900%2B-6E9F18?logo=vitest&logoColor=white)
+![Tests](https://img.shields.io/badge/tests-vitest%202100%2B-6E9F18?logo=vitest&logoColor=white)
 ![Release](https://img.shields.io/github/v/release/Lireth/ModelVault?include_prereleases&label=release)
 ![License](https://img.shields.io/github/license/Lireth/ModelVault)
 
@@ -40,7 +40,7 @@
 
 ### 浏览与标注
 
-- **双视图浏览**：网格/列表切换，虚拟滚动支撑数千模型流畅浏览；缩略图后台缓存、多预览图悬停轮播；「智能视图」保存完整筛选快照——搜索关键词、主/子分类、基底家族、多标签 AND 组合（最多 20 个）、仅收藏/仅重复/仅疑似损坏、排序字段与方向，侧栏一键切换，当前状态命中视图时自动高亮；旧版视图的缺省字段在读取时自动迁移，无需重建视图
+- **双视图浏览**：网格/列表切换，虚拟滚动支撑数千模型流畅浏览；缩略图后台缓存、多预览图悬停轮播（键盘焦点落在卡片上同样自动轮播）；列表视图支持点击表头切换排序字段与方向（与工具栏共用同一排序逻辑，无对应排序方式的列保持只读）；「智能视图」保存完整筛选快照——搜索关键词、主/子分类、基底家族、多标签 AND 组合（最多 20 个）、仅收藏/仅重复/仅疑似损坏、排序字段与方向，侧栏一键切换，当前状态命中视图时自动高亮；旧版视图的缺省字段在读取时自动迁移，无需重建视图
 - **搜索与筛选**：按名称/备注/触发词搜索，支持中文拼音全拼/首字母（如 `yueguang`、`ygbh`）与英文模糊子序列匹配；按分类与收藏筛选，多种排序；搜索框支持结构化语法（与筛选叠加）：`base:pony`（基底家族）、`tag:"我的标签"`、`type:lora`、`size:>1gb`、`score:>=4`、`fav:yes`、`nsfw:no`、`broken:yes`（疑似损坏，可写字段同名别名 `suspect:yes`），多个条件 AND 组合；搜索框内置「?」语法帮助面板（列出全部操作符与示例，点击示例直接插入条件，`Esc` 收起），输入 `xx:` 时弹出前缀与有界值自动补全候选（方向键切换、`Enter` 应用、`Esc` 收起）；拼音搜索域在空闲时分片预构建，首次拼音检索不阻塞列表
 - **整理筛选语法**：`cover:no`（无封面）、`note:no`（无备注）、`params:no`（无推荐参数）、`ext:safetensors`（按格式）、`path:LoRA`（按路径）、`dup:yes`（重复项），可与侧栏筛选/自由关键词 AND 组合
 - **封面管理**：上传 / Ctrl+V 粘贴 / 拖拽导入多张预览图，可设默认封面，自动识别同名 sidecar 图，孤儿文件自动清理；一键移除全部示例图时同步清理对应失效缩略图
@@ -60,11 +60,11 @@
 
 ### 数据与体验
 
-- **关联存储**：界面设置（主题/视图/智能视图/扫描规则等）与封面、参数、备注等用户数据全部保存在模型根目录的 `.modelvault/` 内，按相对路径关联，随文件夹移动/复制保持关联——换电脑打开即恢复完整配置；库内移动/重命名后重扫时自动重关联元数据（宁可不绑也绝不绑错）；库目录离线（被移动/盘符未挂载）时写入自动挂起并保留在内存，恢复后补写，绝不在失效路径重建目录；离线横幅与离线页提供「重新定位」入口——指向新路径即自动清理死条目、重扫并恢复全部标注/封面，挂起写入补落新根
-- **数据备份**：一键将当前库的设置与标注、封面打包为 zip，支持完整 / 仅标注 / 当前筛选结果三种范围，可恢复到任意模型文件夹（恢复前自动快照防覆盖）；提供模型库体检——幽灵标注 / 失效封面引用 / 孤儿封面 / 模型文件完整性（0 字节、头部不可解析、数据区截断）的只读检查；标注与封面问题支持一键安全修复，疑似损坏模型仅提示并引导重新下载/替换
+- **关联存储**：界面设置（主题/视图/智能视图/扫描规则等）与封面、参数、备注等用户数据全部保存在模型根目录的 `.modelvault/` 内，按相对路径关联，随文件夹移动/复制保持关联——换电脑打开即恢复完整配置；库内移动/重命名后重扫时自动重关联元数据（宁可不绑也绝不绑错）；库目录离线（被移动/盘符未挂载）时写入自动挂起并保留在内存，恢复后补写，绝不在失效路径重建目录；离线横幅与离线页提供「重新定位」入口——指向新路径即自动清理死条目、重扫并恢复全部标注/封面，挂起写入补落新根；写入失败自动指数退避重试，I/O 暂不可读与内容损坏分级处理（避免误删数据），恢复期间以根作用域写盘屏障抑制旧数据写回；底部「持久化状态」浮条在待落盘、写入保护、磁盘空间不足、重试暂停或增量日志损坏隔离时提示，日志损坏可一键修复重建快照
+- **数据备份**：一键将当前库的设置与标注、封面打包为 zip，支持完整 / 仅标注 / 当前筛选结果三种范围，可恢复到任意模型文件夹（恢复前自动快照防覆盖）；提供模型库体检——幽灵标注 / 失效封面引用 / 孤儿封面 / 模型文件完整性（0 字节、头部不可解析、数据区截断）的只读检查；标注与封面问题支持一键安全修复，疑似损坏模型仅提示并引导重新下载/替换；导出/恢复过程显示条目级进度浮条，大库备份与恢复的 JSON 序列化移至 Worker 线程避免界面卡顿
 - **模型清单导出**：设置页「数据管理」中将当前搜索/筛选/排序结果导出为 CSV（Excel 可直接打开）/ Markdown 表格 / JSON（保留结构化字段），便于外部整理与分享
-- **库统计页**：侧栏「统计」入口一屏总览当前库——规模与分类占比、体积分布、标注覆盖率、基底/格式/评分分布、重复占用与体积 TOP5、近 30 天使用/从未打开概览、标签价值云（按使用量分档字号，点击直接套用/取消该标签筛选，为标签合并与清理提供依据）；支持把全库使用轨迹导出为 CSV / JSON 留存，便于外部核对清理决策
-- **体验细节**：亮/暗/跟随系统主题（同步原生标题栏）、强调色预设与自定义、卡片尺寸与展示内容配置、详情页全屏画廊（滚轮缩放、拖拽平移、90° 旋转与一键复位）、窗口尺寸位置记忆；内容区滚动超 240px 出现「返回顶部」悬浮按钮（平滑回顶）；窗口宽度 <960px 时侧栏操作区收起，标题栏 ☰ 菜单保留重新扫描/选择文件夹入口；第二实例启动不重复开窗，直接唤起并聚焦已运行窗口；设置页「关于」提供「复制诊断信息」（应用/运行时/平台版本一键进剪贴板，反馈问题免手打）；设置页单行截断的说明文字悬停显示完整内容；多选批量操作栏置顶常驻，不随模型列表滚动
+- **库统计页**：侧栏「统计」入口一屏总览当前库——规模与分类占比、体积分布、标注覆盖率、基底/格式/评分分布、重复占用与体积 TOP5、近 30 天使用/从未打开概览、标签价值云（按使用量分档字号，点击直接套用/取消该标签筛选，为标签合并与清理提供依据）；可跳转的统计行点击后直接切回模型视图并套用对应筛选（分类/格式/基底/标注缺失/重复项）；头部支持把全库使用轨迹导出为 CSV / JSON 留存，便于外部核对清理决策；页内「跨库存储总览」只读汇总各库索引/元数据，量化跨库重复组与可释放空间（按索引签名缓存，库列表变化自动失效），每个重复组成员提供「定位」（切库并打开详情）与「到该库处理」（切库并开启重复筛选），清理统一走对应库既有删除链路
+- **体验细节**：亮/暗/跟随系统主题（同步原生标题栏）、强调色预设与自定义、卡片尺寸与展示内容配置、详情页全屏画廊（滚轮缩放、拖拽平移、90° 旋转与一键复位）、窗口尺寸位置记忆；内容区滚动超 240px 出现「返回顶部」悬浮按钮（平滑回顶）；窗口宽度 <960px 时侧栏操作区收起，标题栏 ☰ 菜单保留重新扫描/选择文件夹入口；第二实例启动不重复开窗，直接唤起并聚焦已运行窗口；设置页「关于」提供「复制诊断信息」（应用/运行时/平台版本一键进剪贴板，反馈问题免手打）与「导出诊断包」（版本环境/设置摘要/库状态/缓存体积/最近日志打包为 zip，支持脱敏导出）；设置页单行截断的说明文字悬停显示完整内容；多选批量操作栏置顶常驻，不随模型列表滚动
 
 ## 界面展示
 
@@ -128,7 +128,7 @@ npm start
 
 > 输入控件（搜索框/文本域/下拉）内除 `Ctrl+F` 外均不拦截按键，保持原生文本编辑行为。
 >
-> 表中 `Ctrl+F` / `Ctrl+A` / `Ctrl+D` / `Delete` 四项可在「设置 → 快捷键」中改绑：点击「修改」后按下目标组合即保存生效（`Esc` 取消），支持逐项或全部恢复默认；裸字母/符号键与其它动作已占用的组合会被拒绝并给出提示。`Esc` 属模态逐层退出协议，不参与自定义。
+> 表中 `Ctrl+F` / `Ctrl+A` / `Ctrl+D` / `Delete` 四项可在「设置 → 快捷键」中改绑：点击「修改」后按下目标组合即保存生效（`Esc` 取消），支持逐项或全部恢复默认；裸字母/符号键与其它动作已占用的组合会被拒绝并给出提示。`Esc` 属模态逐层退出协议（统一模态栈后进先出：一次 `Esc` 只关闭最上层浮层，不触发底层退出多选/清空搜索；输入法组合态下让位候选词取消），不参与自定义。
 
 ## 常用脚本
 
@@ -160,7 +160,7 @@ ModelVault/
 ├── build/                        # 打包资源：应用图标 icon.ico
 ├── image/                        # 软件界面截图（README 展示用）
 ├── .github/workflows/            # CI 质量门禁（ci.yml）+ 标签发布构建（release.yml）
-├── scripts/                      # 工具脚本（启动冒烟 smoke / 应用图标生成 / CSP 检查）
+├── scripts/                      # 工具脚本（启动冒烟 smoke / 性能基准 bench / 应用图标生成 / CSP 检查）
 ├── src/
 │   ├── shared/                   # 主/渲染进程共享契约与常量（分类标签/扩展名/默认设置/
 │   │                             #   枚举/错误码/全局快捷键注册表；IPC 契约注册表按域拆分在 ipc-schema/，
@@ -176,11 +176,11 @@ ModelVault/
 │   │   │                         #   local-image 白名单校验 / remote-image CDN 代理）
 │   │   ├── fatal-error.js / quit.js / theme.js / logger.js / smoke.js（冒烟检查项）
 │   │   ├── utils.js              # 共享原语门面（utils/：路径/并发/网络/进程/文件系统）
-│   │   └── services/             # 主进程服务层：扫描分类、关联存储（.modelvault/）、
-│   │                             #   原子写入、元数据重关联、目录监控、封面/缩略图、
-│   │                             #   装饰管线领域事实（decorate/）、备份恢复、
-│   │                             #   检查更新、Civitai 客户端、哈希预热、
-│   │                             #   safetensors 头部解析等
+│   │   └── services/             # 主进程服务层：扫描分类、关联存储（.modelvault/）与
+│   │                             #   持久化状态中心、原子写入、元数据重关联、目录监控、
+│   │                             #   封面/缩略图、装饰管线领域事实（decorate/）、备份恢复、
+│   │                             #   检查更新、Civitai 客户端、哈希预热、网络代理、
+│   │                             #   绘画工具目录发送、跨库总览、safetensors 头部解析等
 │   ├── preload/                  # 预加载脚本（O5 按域拆分）：core.js IPC 通道白名单
 │   │                             #   校验原语、api/ 九域便捷方法切片、index.js 装配门面
 │   │                             #   + contextBridge 暴露；thumb-preload.js 缩略图渲染子窗口
@@ -194,8 +194,9 @@ ModelVault/
 │                                 #   ModelCard / ModelDetail（detail/：封面、自动解析、
 │                                 #   Civitai、基底兼容性、参数与标签编辑）/ BatchBar /
 │                                 #   BatchParamsEditor / BatchTagEditor / BatchFailuresBar /
-│                                 #   StatsPage（stats/ 分块）/ SettingsPage（settings/ 分块）/
-│                                 #   ConfirmOverlay / ToastHost
+│                                 #   StatsPage（stats/ 分块）/ CrossLibraryOverview /
+│                                 #   SettingsPage（settings/ 分块）/ ConfirmOverlay /
+│                                 #   PersistenceStatusBar / ToastHost
 ├── tests/                        # vitest 单元测试（主进程 + 渲染层 store 与组件）
 ├── electron.vite.config.mjs      # electron-vite 配置
 ├── electron-builder.yml          # 打包配置（portable 单文件）
@@ -245,13 +246,13 @@ wrapHandler('my:channel', async (event, payload) => {
 
 ### 测试
 
-单元测试位于 `tests/`（115 个文件 / 2089 用例；渲染层 store 测试自 appStore.test.js 按域拆分为 appStore*.test.js，共享装配在 `tests/helpers/storeTest.js`）：主进程纯逻辑与 IPC handler（node 环境）、渲染层 store 按域拆分测试、组件交互测试（`@vue/test-utils` + jsdom，文件头 `// @vitest-environment jsdom` 声明）。Electron API 在 `tests/setup.js` 中统一 mock，公共挂载/IPC 脚手架在 `tests/helpers/` 中复用。新增纯函数模块或组件交互时请同步补充用例，运行 `npm test` 验证；`npm run test:coverage` 受防退化阈值门禁约束（Statements 79% / Branches 71% / Functions 77% / Lines 81%），门禁按「实测基线下浮 ~10pt」口径随基线上移棘轮渐进上调（棘轮记录见 `vitest.config.mjs` 注释）。
+单元测试位于 `tests/`（118 个文件 / 2196 个用例通过，另 1 个跳过；渲染层 store 测试自 appStore.test.js 按域拆分为 appStore*.test.js，共享装配在 `tests/helpers/storeTest.js`）：主进程纯逻辑与 IPC handler（node 环境）、渲染层 store 按域拆分测试、组件交互测试（`@vue/test-utils` + jsdom，文件头 `// @vitest-environment jsdom` 声明）。Electron API 在 `tests/setup.js` 中统一 mock，公共挂载/IPC 脚手架在 `tests/helpers/` 中复用。新增纯函数模块或组件交互时请同步补充用例，运行 `npm test` 验证；`npm run test:coverage` 受防退化阈值门禁约束（Statements 79% / Branches 71% / Functions 77% / Lines 81%），门禁按「实测基线下浮 ~10pt」口径随基线上移棘轮渐进上调（棘轮记录见 `vitest.config.mjs` 注释）。
 
 ### CI 与发版
 
-- `ci.yml`：push 到 main / PR 时运行质量门禁（Node 24 单腿：ESLint → Prettier → 类型检查 → 单元测试（含覆盖率门禁）→ 三端编译 → 产物完整性校验 → 启动冒烟 → 覆盖率归档；`release.yml` 打包同为 Node 24，验证与出货构建口径统一）
-- `release.yml`：推送 `v*` 标签触发 Windows 打包，自动创建 GitHub Release 并附加 EXE 与 SHA256 校验和（标签版本须与 `package.json` 一致，不一致构建提前失败）
-- **发版流程与版本号约定（A2）**：目标约定为 `v{major}.{minor}.{patch}` 语义化格式（如 `v0.8.0`）——更新 `package.json` 版本号并提交 → `git tag v0.8.0` → 推送标签即自动构建并创建 Release（默认标记为 Latest）；打包流程可在 Actions 页用 `workflow_dispatch` 输入版本号做不建 Release 的演练。**当前公测沿用 `Beta-{minor}` 遗留标签**（如 `Beta-0.8`）：不触发 `release.yml`，需本地 `npm run dist` 打包后手动创建 Pre-release 并上传 `ModelVault-{version}.exe` 与 `.sha256`。应用内更新只识别 v 前缀纯数字三段版本（V-06 安全设计），Beta 标签发布不会出现在应用内更新提示中；Latest 为遗留标签时会自动回查 Release 列表取最新合规版本，列表内也无合规版本则视为暂无更新
+- `ci.yml`：push 到 main / PR 时运行质量门禁（Node 24 单腿：ESLint → Prettier → 类型检查 → 单元测试（含覆盖率门禁）→ 三端编译 → 产物完整性校验 → 启动冒烟 → 覆盖率归档；`release.yml` 打包同为 Node 24，并在打包前复跑同口径门禁（lint/格式/类型/运行时依赖审计/覆盖率测试）并归档 SPDX SBOM，验证与出货构建口径统一）
+- `release.yml`：推送 `v*` 标签触发 Windows 打包，自动创建 GitHub Release 并附加 EXE 与 SHA256 校验和（标签版本须与 `package.json` 一致，不一致构建提前失败；打包后先做 portable EXE 启动冒烟，通过后才创建 Release）
+- **发版流程与版本号约定（A2）**：目标约定为 `v{major}.{minor}.{patch}` 语义化格式（如 `v0.9.0`）——更新 `package.json` 版本号并提交 → `git tag v0.9.0` → 推送标签即自动构建并创建 Release（默认标记为 Latest）；打包流程可在 Actions 页用 `workflow_dispatch` 输入版本号（缺省读取 `package.json` 的 `version`）做不建 Release 的演练。**当前公测沿用 `Beta-{minor}` 遗留标签**（如 `Beta-0.9`）：不触发 `release.yml`，需本地 `npm run dist` 打包后手动创建 Pre-release 并上传 `ModelVault-{version}.exe` 与 `.sha256`。应用内更新只识别 v 前缀纯数字三段版本（V-06 安全设计），Beta 标签发布不会出现在应用内更新提示中；Latest 为遗留标签时会自动回查 Release 列表取最新合规版本，列表内也无合规版本则视为暂无更新
 - **定时依赖审计**：每周一 04:00 UTC 对 lockfile 执行依赖漏洞巡检（不跑完整门禁），填补 main 分支无推送时的 CVE 检测空白
 - **代码签名（E1）**：配置仓库 Secrets `CSC_LINK`（base64 PFX）与 `CSC_KEY_PASSWORD` 后，electron-builder 自动为 EXE 做 SHA256 Authenticode 签名；`MODELVAULT_SIGNER_THUMBPRINT`（证书 SHA1 指纹）会在构建期注入主进程，应用内更新下载复用与安装前均强制「签名有效 + 指纹一致」。构建期注入的指纹优先于运行期同名环境变量（后者仅在未签名构建时作为兜底配置，不能覆盖官方钉扎）。未配置证书时构建继续，应用内更新退化为仅 SHA256 校验；安装前会复核文件哈希与下载完成时记录的校验和基准一致，不一致即拒绝安装并清理
 
@@ -260,6 +261,7 @@ wrapHandler('my:channel', async (event, payload) => {
 - `contextIsolation: true` + `nodeIntegration: false` + `sandbox: true`，渲染进程无 Node 能力；preload 仅暴露白名单通道
 - `mvimg://` 图片协议仅允许访问当前模型根目录内文件（越界返回 403）；`civimg://` 远程图片代理仅放行 Civitai 官方 CDN 域名白名单（https 强制，防 SSRF）
 - 渲染进程导航一律拦截；外部链接仅 https 且命中域名白名单（github.com / civitai.com / civitai.red）才经系统浏览器打开，其余静默拦截（用户信息段伪装与相似域名均按真实主机匹配拒绝）；HTML 含 CSP 策略
-- 模型删除移入系统回收站（非永久删除）；扫描根目录白名单校验；删除/移动/禁用/跨库传输等破坏性操作统一按 realpath 校验归属，库内 junction 指向库外时拒绝；封面导入有图片魔数校验与大小预检
+- 模型删除移入系统回收站（非永久删除）；扫描根目录白名单校验；删除/移动/禁用/跨库传输等破坏性操作统一按 realpath 校验归属，库内 junction 指向库外时拒绝；封面导入有图片魔数校验与大小预检；move 模式拖拽导入必须经原生来源确认框（列出来源、默认取消）
+- 缩略图隐藏窗口与主窗口同样经 `setWindowOpenHandler` 拒绝新窗口；`civimg://` 回源 FIFO 队列限容（超限快速失败走 502 且不记负缓存），Range 透传白名单要求至少一侧非空；渲染可控字符串写日志前统一净化；诊断包可选脱敏导出（将模型库路径、用户目录与用户名替换为占位符）
 - 应用内更新强制 SHA256 校验；配置发布者证书指纹后，下载复用与安装前还会校验 Authenticode（状态 Valid + 指纹一致），失败即拒绝执行
 - 开发类快捷键（DevTools/刷新）在生产环境禁用
