@@ -434,7 +434,8 @@ export function prepareKeywordSearch(keyword) {
       (token) => token.length >= FUZZY_MIN_LENGTH && FUZZY_TOKEN_RE.test(token),
     ),
     latin: LATIN_QUERY_RE.test(keyword),
-    deferPinyin: preparePinyinSearch(keyword),
+    // 空查询短路：无搜索词时不读取 pinyinReady，避免过滤派生登记多余依赖
+    deferPinyin: keyword ? preparePinyinSearch(keyword) : false,
   }
 }
 

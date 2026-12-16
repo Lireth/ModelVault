@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
-import { nextTick } from 'vue'
+import { computed, nextTick } from 'vue'
 import {
   applyModelDelta,
   clearHashOverrides,
@@ -8,7 +8,10 @@ import {
   setHashOverride,
   setMetaOverride,
 } from '../src/renderer/src/store/state'
-import { ensurePinyinEngine } from '../src/renderer/src/store/pinyin'
+import {
+  ensurePinyinEngine,
+  pinyinReady,
+} from '../src/renderer/src/store/pinyin'
 import { prepareKeywordSearch } from '../src/renderer/src/store/filter/search'
 import {
   applyFiltersWithoutTypeLinkage,
@@ -780,6 +783,26 @@ describe('关键词预解析（PERF-KEYWORD：分词与模糊资格提升到模�
     state.search = '   '
     expect(filteredModels.value.map((m) => m.id)).toEqual(['a', 'b'])
     state.search = ''
+  })
+
+  it('空查询不登记 pinyinReady 依赖：拼音引擎就绪不使过滤计算失效（PERF-KEYWORD）', () => {
+    const prevReady = pinyinReady.value
+    pinyinReady.value = false
+    try {
+      let evaluations = 0
+      const query = computed(() => {
+        evaluations += 1
+        return prepareKeywordSearch('')
+      })
+      expect(query.value.deferPinyin).toBe(false)
+      expect(evaluations).toBe(1)
+      // 模拟拼音引擎异步加载完成：若空查询读取过 pinyinReady，computed 会被置脏重算
+      pinyinReady.value = true
+      expect(query.value.deferPinyin).toBe(false)
+      expect(evaluations).toBe(1)
+    } finally {
+      pinyinReady.value = prevReady
+    }
   })
 })
 
