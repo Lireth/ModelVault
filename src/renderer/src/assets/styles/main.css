@@ -210,6 +210,11 @@ body::before {
   flex-shrink: 0;
 }
 
+/* Tauri 无边框窗口：由 data-tauri-drag-region 接管拖动，标题栏内交互控件禁用默认拖拽 */
+html.tauri .titlebar {
+  -webkit-app-region: no-drag;
+}
+
 .brand {
   display: flex;
   align-items: baseline;

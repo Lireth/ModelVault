@@ -4,6 +4,9 @@ node_modules/
 # 构建产物
 out/
 dist/
+dist-tauri/
+target/
+src-tauri/gen/
 
 # 日志
 logs/
