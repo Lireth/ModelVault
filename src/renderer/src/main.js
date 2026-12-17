@@ -11,12 +11,14 @@ import './assets/styles/main.css'
  *   保证组件与 store 的 `window.api` 调用在首屏即可用。
  */
 async function bootstrap() {
-  if (
-    isTauriRuntime() &&
-    typeof (/** @type {any} */ (window).api) === 'undefined'
-  ) {
-    const { installTauriApi } = await import('./api/index.js')
-    installTauriApi()
+  if (isTauriRuntime()) {
+    if (typeof (/** @type {any} */ (window).api) === 'undefined') {
+      const { installTauriApi } = await import('./api/index.js')
+      installTauriApi()
+    }
+    // 窗口级快捷键（F11 / 开发期 DevTools 与重载）等价 Electron menu.js
+    const { installWindowShortcuts } = await import('./api/window-shortcuts.js')
+    installWindowShortcuts()
   }
 
   const app = createApp(App)

@@ -94,7 +94,7 @@ pub async fn app_open_logs(
                     format!("创建日志目录失败: {err}"),
                 ));
             }
-            match open_directory(&dir) {
+            match crate::platform::shell::open_directory(&dir) {
                 Ok(()) => ApiResult::ok(json!({ "ok": true, "path": dir.to_string_lossy() })),
                 Err(err) => {
                     ApiResult::err(IpcError::new(codes::IO, format!("打开日志目录失败: {err}")))
@@ -103,24 +103,6 @@ pub async fn app_open_logs(
         },
     )
     .await
-}
-
-fn open_directory(dir: &std::path::Path) -> std::io::Result<()> {
-    #[cfg(target_os = "windows")]
-    {
-        std::process::Command::new("explorer").arg(dir).spawn()?;
-        Ok(())
-    }
-    #[cfg(target_os = "macos")]
-    {
-        std::process::Command::new("open").arg(dir).spawn()?;
-        Ok(())
-    }
-    #[cfg(all(unix, not(target_os = "macos")))]
-    {
-        std::process::Command::new("xdg-open").arg(dir).spawn()?;
-        Ok(())
-    }
 }
 
 #[cfg(test)]

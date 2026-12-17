@@ -77,14 +77,14 @@ export const IPC_CONTRACT = Object.freeze({
     {
       channel: 'models:chooseFolder',
       command: 'models_choose_folder',
-      reason: '库会话/详情/跨库总览/原生目录对话框服务尚未迁移到 Rust',
-      status: 'pending',
+      reason: null,
+      status: 'implemented',
     },
     {
       channel: 'models:chooseToolDir',
       command: 'models_choose_tool_dir',
-      reason: '库会话/详情/跨库总览/原生目录对话框服务尚未迁移到 Rust',
-      status: 'pending',
+      reason: null,
+      status: 'implemented',
     },
     {
       channel: 'models:crossLibraryOverview',
@@ -270,8 +270,8 @@ export const IPC_CONTRACT = Object.freeze({
     {
       channel: 'models:reveal',
       command: 'models_reveal',
-      reason: '文件业务操作（回收站/移动/整理/工具目录）尚未迁移到 Rust',
-      status: 'pending',
+      reason: null,
+      status: 'implemented',
     },
     {
       channel: 'models:cancelOp',
@@ -318,8 +318,8 @@ export const IPC_CONTRACT = Object.freeze({
     {
       channel: 'models:exportModelList',
       command: 'models_export_model_list',
-      reason: '备份/恢复/清单导出服务尚未迁移到 Rust',
-      status: 'pending',
+      reason: null,
+      status: 'implemented',
     },
     {
       channel: 'models:civitaiIdentify',

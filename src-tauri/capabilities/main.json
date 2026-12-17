@@ -1,15 +1,15 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "main-window",
-  "description": "ModelVault 主窗口最小能力：仅事件监听与标题栏窗口控制",
+  "description": "ModelVault 主窗口最小能力：仅事件监听与标题栏窗口控制；对话框/剪贴板/单实例均由 Rust 侧调用，不授予前端插件权限",
   "windows": ["main"],
   "permissions": [
-    "core:default",
-    "core:event:default",
+    "core:event:allow-listen",
+    "core:event:allow-unlisten",
     "core:window:allow-minimize",
     "core:window:allow-toggle-maximize",
     "core:window:allow-close",
-    "core:window:allow-is-maximized",
-    "core:window:allow-start-dragging"
+    "core:window:allow-start-dragging",
+    "core:window:allow-internal-toggle-maximize"
   ]
 }

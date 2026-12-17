@@ -72,7 +72,7 @@ describe('Tauri IPC 契约与适配层', () => {
       }
     }
     const pending = json.channels.filter((c) => c.status === 'pending')
-    expect(pending).toHaveLength(51)
+    expect(pending).toHaveLength(47)
   })
 
   it('统一 invoke 封装：所有旧通道调用已注册 command，错误收敛不抛出', async () => {

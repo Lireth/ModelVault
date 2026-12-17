@@ -16,8 +16,20 @@ use state::AppState;
 
 /// 启动 Tauri 应用。
 pub fn run() {
+    // 更新安装拉起的新实例：先等待上一实例退出（--wait-for-pid，最长 15s），
+    // 再申请单实例锁，避免更新后新版本闪退（与旧 index.js 启动编排一致）。
+    platform::process::wait_for_previous_instance_if_requested();
+
     let context = tauri::generate_context!();
     let builder = tauri::Builder::default()
+        // 单实例插件应最先注册：第二实例启动时聚焦已有主窗口后立即退出
+        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+            println!("[ModelVault] 检测到第二实例启动，聚焦已有主窗口");
+            window::focus_main_window(app);
+        }))
+        // 官方对话框/剪贴板插件仅由 Rust 侧调用，未向前端授予任何插件权限
+        .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_clipboard_manager::init())
         .manage(AppState::default())
         .invoke_handler(tauri::generate_handler![
             // ---- 旧 IPC 通道（58，全部注册；业务状态见 modelvault_ipc::contract） ----
@@ -35,8 +47,8 @@ pub fn run() {
             commands::store::models_load_store,
             commands::pending::models_open_library,
             commands::pending::models_get_detail,
-            commands::pending::models_choose_folder,
-            commands::pending::models_choose_tool_dir,
+            commands::dialog::models_choose_folder,
+            commands::dialog::models_choose_tool_dir,
             commands::pending::models_cross_library_overview,
             // 设置域（1）
             commands::store::settings_update,
@@ -72,7 +84,7 @@ pub fn run() {
             commands::pending::models_import_cover,
             // 文件操作域（7）
             commands::pending::models_delete_model,
-            commands::pending::models_reveal,
+            commands::shell::models_reveal,
             commands::ops::models_cancel_op,
             commands::pending::models_toggle_disabled,
             commands::pending::models_move_model_to,
@@ -81,7 +93,7 @@ pub fn run() {
             // 备份与导出域（3）
             commands::pending::models_export_backup,
             commands::pending::models_import_backup,
-            commands::pending::models_export_model_list,
+            commands::dialog::models_export_model_list,
             // Civitai 域（5）
             commands::pending::models_civitai_identify,
             commands::pending::models_civitai_category,
@@ -92,6 +104,14 @@ pub fn run() {
             commands::internal::ping,
             commands::internal::internal_runtime_info,
             commands::internal::internal_emit_test_event,
+            // ---- 系统级能力命令（Rust 侧权限最小化，仅主窗口可调用） ----
+            commands::window::window_handle_shortcut,
+            commands::system::system_get_info,
+            commands::system::system_clipboard_write_text,
+            commands::system::system_clipboard_read_text,
+            commands::system::system_clipboard_read_image,
+            commands::system::system_modifier_state,
+            commands::system::system_show_context_menu,
             // ---- 新增文件系统服务命令（11） ----
             commands::fs::fs_stat,
             commands::fs::fs_read_text,
@@ -106,14 +126,14 @@ pub fn run() {
             commands::fs::fs_cancel_op,
         ])
         .setup(|app| {
-            let handle = app.handle();
             let user_data_dir = modelvault_core::paths::user_data_dir();
             let mode = if platform::is_dev() { "dev" } else { "release" };
             println!(
                 "[ModelVault] Tauri 启动（{mode}），数据目录: {}",
                 user_data_dir.display()
             );
-            window::on_setup(handle)?;
+            window::on_setup(app)?;
+            let handle = app.handle();
             // 事件机制基础验证：通知主窗口壳层已就绪（前端可能尚未挂载监听，
             // 兼容层同时通过 ping/runtimeInfo 主动获取状态）。
             let _ = events::emit_to_main(
@@ -126,15 +146,29 @@ pub fn run() {
             );
             Ok(())
         })
+        .on_menu_event(|app, event| {
+            // 原生上下文菜单动作回传：仅转发带 sysmenu: 前缀的自定义菜单项
+            let id = event.id().as_ref();
+            if let Some(action) = id.strip_prefix("sysmenu:") {
+                let _ = events::emit_to_main(
+                    app,
+                    "system:menuAction",
+                    serde_json::json!({ "id": action }),
+                );
+            }
+        })
         .on_window_event(|window, event| {
             if let tauri::WindowEvent::CloseRequested { .. } = event {
                 println!("[ModelVault] 窗口关闭请求: {}", window.label());
             }
+            window::on_window_event(window, event);
         });
 
-    builder
-        .run(context)
-        .expect("error while running ModelVault Tauri application");
+    if let Err(err) = builder.run(context) {
+        eprintln!("[ModelVault] 应用启动失败: {err}");
+        platform::shell::show_error_box("模匣 启动失败", &err.to_string());
+        std::process::exit(1);
+    }
 }
 
 /// 获取主窗口（供命令在需要时定位窗口）。

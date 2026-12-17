@@ -1,6 +1,8 @@
 <script setup>
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import CoverGallery from './CoverGallery.vue'
+import { isTauriRuntime } from '../../api/platform'
+import { subscribeTauriDragDrop } from '../../api/drag-drop'
 import {
   clearCovers,
   confirmDialog,
@@ -57,20 +59,9 @@ function onDragLeave() {
  * 再走 store 批量导入：IPC 逐文件串行、状态单趟合并、单张失败不中断，
  * 最后按「成功/失败/跳过」汇总提示（替代旧实现逐张 toast 与整体中断）。
  */
-async function onDropCover(e) {
-  dropActive.value = false
+async function importCoverDropPaths(sourcePaths, skipped = 0) {
   const model = selectedModel.value
   if (!model) return
-  const files = Array.from(e.dataTransfer?.files || [])
-  if (files.length === 0) return
-  e.preventDefault()
-  const sourcePaths = []
-  let skipped = 0
-  for (const file of files) {
-    const sourcePath = window.api.getPathForFile(file)
-    if (sourcePath) sourcePaths.push(sourcePath)
-    else skipped += 1
-  }
   if (sourcePaths.length === 0) {
     toast('warn', '未能解析拖入的文件，请重试或改用「上传图片」按钮')
     return
@@ -97,6 +88,51 @@ async function onDropCover(e) {
     busy.value = false
   }
 }
+
+async function onDropCover(e) {
+  dropActive.value = false
+  const model = selectedModel.value
+  if (!model) return
+  const files = Array.from(e.dataTransfer?.files || [])
+  if (files.length === 0) return
+  e.preventDefault()
+  const sourcePaths = []
+  let skipped = 0
+  for (const file of files) {
+    const sourcePath = window.api.getPathForFile(file)
+    if (sourcePath) sourcePaths.push(sourcePath)
+    else skipped += 1
+  }
+  await importCoverDropPaths(sourcePaths, skipped)
+}
+
+/** Tauri 拖放订阅取消函数（仅 Tauri 运行时订阅） */
+let unsubscribeTauriDrop = null
+
+onMounted(() => {
+  if (!isTauriRuntime()) return
+  unsubscribeTauriDrop = subscribeTauriDragDrop((event) => {
+    if (event.type === 'enter' || event.type === 'over') {
+      dropActive.value = Boolean(event.businessTarget && selectedModel.value)
+      return
+    }
+    if (event.type === 'leave') {
+      dropActive.value = false
+      return
+    }
+    if (event.type === 'drop') {
+      dropActive.value = false
+      if (!event.businessTarget) return
+      // Tauri 事件直接携带真实路径，无需 File 解析（skipped 恒为 0）
+      void importCoverDropPaths(event.paths, 0)
+    }
+  })
+})
+
+onBeforeUnmount(() => {
+  unsubscribeTauriDrop?.()
+  unsubscribeTauriDrop = null
+})
 
 const info = computed(() =>
   selectedModel.value ? typeInfo(selectedModel.value.type) : null,

@@ -47,8 +47,9 @@ function subscribeMethod(channel) {
 /** 旧 preload 暴露面（形状保持一致）。 */
 export const api = {
   /**
-   * 拖拽文件真实路径解析：Tauri 拖拽路径需经窗口 DragDropEvent 获取，
-   * 完整桥接在后续拖拽迁移阶段接入；此处先保持方法存在与安全兜底。
+   * Electron 32+ 通过 webUtils 解析拖拽文件真实路径；Tauri 下 HTML5 File
+   * 不再携带磁盘路径，拖放统一改走 `api/drag-drop.js` 的原生
+   * `tauri://drag-*` 事件桥接（本方法保留形状以兼容旧调用方）。
    * @param {File} _file 拖拽文件对象
    * @returns {string}
    */
