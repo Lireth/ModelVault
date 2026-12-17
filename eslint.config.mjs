@@ -14,6 +14,9 @@ export default [
     ignores: [
       'out/**',
       'dist/**',
+      'dist-tauri/**',
+      'target/**',
+      'src-tauri/**',
       'node_modules/**',
       'image/**',
       'build/**',

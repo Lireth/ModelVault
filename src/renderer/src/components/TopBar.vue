@@ -2,6 +2,12 @@
 import { onBeforeUnmount, onMounted, ref } from 'vue'
 import { chooseFolder, scanModels, state } from '../store/appStore'
 import { useEscStack } from '../composables/useEscStack'
+import { isTauriRuntime } from '../api/platform'
+import {
+  closeMainWindow,
+  minimizeMainWindow,
+  toggleMaximizeMainWindow,
+} from '../api/window-controls'
 
 /**
  * 窄屏操作菜单（OPT-1）：
@@ -15,6 +21,9 @@ import { useEscStack } from '../composables/useEscStack'
 const menuRoot = ref(null)
 /** 菜单开合状态 */
 const menuOpen = ref(false)
+
+/** 是否 Tauri 运行时（仅该环境渲染无边框窗口控制按钮） */
+const isTauri = isTauriRuntime()
 
 function toggleMenu() {
   menuOpen.value = !menuOpen.value
@@ -33,6 +42,18 @@ function onRescan() {
 function onChooseFolder() {
   closeMenu()
   chooseFolder()
+}
+
+function onMinimizeWindow() {
+  void minimizeMainWindow()
+}
+
+function onToggleMaximizeWindow() {
+  void toggleMaximizeMainWindow()
+}
+
+function onCloseWindow() {
+  void closeMainWindow()
 }
 
 /** 点击菜单外部区域关闭（pointerdown 先于 click，避免误触菜单项后状态残留） */
@@ -62,11 +83,12 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <!-- 标题栏：整行可拖动移动窗口；右上角为原生窗口控件（WCO） -->
-  <header class="titlebar">
-    <div class="brand">
-      <span class="brand-name">模匣</span>
-      <span class="brand-en">ModelVault</span>
+  <!-- 标题栏：整行可拖动移动窗口；Electron 右上角为原生窗口控件（WCO），
+       Tauri 无边框窗口在右侧渲染同风格窗口控件 -->
+  <header class="titlebar" data-tauri-drag-region>
+    <div class="brand" data-tauri-drag-region>
+      <span class="brand-name" data-tauri-drag-region>模匣</span>
+      <span class="brand-en" data-tauri-drag-region>ModelVault</span>
     </div>
 
     <!-- 窄屏操作入口（OPT-1）：仅 <960px 显示，替代被隐藏的侧边栏操作区 -->
@@ -110,6 +132,56 @@ onBeforeUnmount(() => {
           选择文件夹
         </button>
       </div>
+    </div>
+
+    <!-- Tauri 无边框窗口控制区（Electron 下不渲染，仍由原生 WCO 提供） -->
+    <div v-if="isTauri" class="tauri-window-controls">
+      <button
+        class="wc-btn tauri-win-btn"
+        title="最小化"
+        aria-label="最小化"
+        @click="onMinimizeWindow"
+      >
+        <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
+          <path d="M3 8.5h10" stroke="currentColor" stroke-width="1.4" />
+        </svg>
+      </button>
+      <button
+        class="wc-btn tauri-win-btn"
+        title="最大化 / 还原"
+        aria-label="最大化或还原"
+        @click="onToggleMaximizeWindow"
+      >
+        <svg
+          viewBox="0 0 16 16"
+          width="14"
+          height="14"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="1.3"
+          aria-hidden="true"
+        >
+          <rect x="3.2" y="3.2" width="9.6" height="9.6" rx="1" />
+        </svg>
+      </button>
+      <button
+        class="wc-btn tauri-win-btn tauri-win-close"
+        title="关闭"
+        aria-label="关闭"
+        @click="onCloseWindow"
+      >
+        <svg
+          viewBox="0 0 16 16"
+          width="14"
+          height="14"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="1.4"
+          aria-hidden="true"
+        >
+          <path d="M3.5 3.5l9 9M12.5 3.5l-9 9" />
+        </svg>
+      </button>
     </div>
   </header>
 </template>
@@ -170,6 +242,26 @@ onBeforeUnmount(() => {
 .menu-item:disabled {
   opacity: 0.5;
   cursor: not-allowed;
+}
+
+/* Tauri 无边框窗口控制区：保持 40px 标题栏高度与既有 WC 按钮视觉语言 */
+.tauri-window-controls {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  margin-left: 4px;
+  margin-right: -10px;
+  flex-shrink: 0;
+}
+
+.tauri-win-btn {
+  width: 34px;
+  height: 28px;
+}
+
+.tauri-win-close:hover {
+  background: var(--danger);
+  color: #fff;
 }
 
 /* md 断点 960px：与 Sidebar.vue 窄屏图标栏联动（原 900px，与窗口 minWidth=960

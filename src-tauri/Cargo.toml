@@ -1,0 +1,23 @@
+[package]
+name = "modelvault-desktop"
+version = "0.9.0"
+description = "ModelVault（模匣）Tauri 2 桌面壳"
+authors = ["ModelVault Team"]
+edition = "2021"
+rust-version = "1.77.2"
+license = "GPL-3.0"
+publish = false
+
+[lib]
+name = "modelvault_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+modelvault-core = { path = "../crates/modelvault-core" }
+modelvault-ipc = { path = "../crates/modelvault-ipc" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tauri = { version = "2", features = [] }

@@ -1,0 +1,25 @@
+//! 关联存储元数据/增量日志/索引模块入口（后续按迁移计划补齐）。
+//!
+//! 目录与文件约定与 Electron 版本保持一致，不得改变用户数据格式：
+//! - `<root>/.modelvault/store.json`
+//! - `<root>/.modelvault/journal/delta-<seq>.json`
+//! - `<root>/.modelvault/index.json`、`index-journal/`
+
+/// 关联存储目录名。
+pub const DATA_DIR: &str = ".modelvault";
+/// 元数据快照文件名。
+pub const DATA_FILE: &str = "store.json";
+/// 元数据增量日志目录名。
+pub const JOURNAL_DIR: &str = "journal";
+/// 本地扫描索引文件名。
+pub const INDEX_FILE: &str = "index.json";
+/// 索引增量日志目录名。
+pub const INDEX_JOURNAL_DIR: &str = "index-journal";
+/// 封面目录名。
+pub const COVERS_DIR: &str = "covers";
+/// 缩略图缓存目录名。
+pub const THUMBS_DIR: &str = "thumbs";
+/// 远程图片缓存目录名。
+pub const CIVCACHE_DIR: &str = "civcache";
+/// 备份目录名。
+pub const BACKUPS_DIR: &str = "backups";
