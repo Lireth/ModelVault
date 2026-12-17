@@ -6,6 +6,7 @@ import {
   toast,
   updateAvailable,
 } from '../../store/appStore'
+import { writeClipboardText } from '../../api/system'
 
 /**
  * 设置页「关于」板块（O-4 自 SettingsPage.vue 按域拆出）：
@@ -73,7 +74,7 @@ async function onCopyDiagnostics() {
     `UserAgent ${navigator.userAgent}`,
   ]
   try {
-    await navigator.clipboard.writeText(lines.join('\n'))
+    await writeClipboardText(lines.join('\n'))
     toast('success', '诊断信息已复制到剪贴板')
   } catch (err) {
     toast('error', `复制失败: ${err.message}`)

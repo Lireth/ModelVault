@@ -10,21 +10,7 @@
     "frontendDist": "../dist-tauri/renderer"
   },
   "app": {
-    "windows": [
-      {
-        "label": "main",
-        "title": "模匣",
-        "width": 1200,
-        "height": 800,
-        "minWidth": 960,
-        "minHeight": 640,
-        "resizable": true,
-        "fullscreen": false,
-        "decorations": false,
-        "center": true,
-        "visible": true
-      }
-    ],
+    "windows": [],
     "security": {
       "csp": null
     }

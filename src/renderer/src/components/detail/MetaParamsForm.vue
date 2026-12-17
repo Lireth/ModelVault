@@ -6,6 +6,7 @@ import {
   SCHEDULERS,
 } from '../../constants/modelParams'
 import { selectedModel, toast } from '../../store/appStore'
+import { writeClipboardText } from '../../api/system'
 
 /**
  * 详情表单列「推荐参数 / 触发词 / 备注」区（OPT-01 自 MetaForm.vue 按域拆出）：
@@ -25,7 +26,7 @@ async function copyTriggerWords(form) {
   const text = form.triggerWords.trim()
   if (!text) return
   try {
-    await navigator.clipboard.writeText(text)
+    await writeClipboardText(text)
     toast('success', '触发词已复制到剪贴板')
   } catch {
     // 剪贴板 API 不可用时的降级方案

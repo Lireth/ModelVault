@@ -56,11 +56,9 @@ pending_commands! {
     (app_cancel_update_download, "app:cancelUpdateDownload"),
     (app_install_update, "app:installUpdate"),
     (app_export_diagnostics, "app:exportDiagnostics"),
-    // 存储域（5）
+    // 存储域（3；chooseFolder/chooseToolDir 已由 commands::dialog 实现）
     (models_open_library, "models:openLibrary"),
     (models_get_detail, "models:getDetail"),
-    (models_choose_folder, "models:chooseFolder"),
-    (models_choose_tool_dir, "models:chooseToolDir"),
     (models_cross_library_overview, "models:crossLibraryOverview"),
     // 扫描域（4）
     (models_scan, "models:scan"),
@@ -92,17 +90,15 @@ pending_commands! {
     (models_check_health, "models:checkHealth"),
     (models_repair_health, "models:repairHealth"),
     (models_import_cover, "models:importCover"),
-    // 文件操作域（6；cancelOp 已实现）
+    // 文件操作域（4；cancelOp/reveal 已实现）
     (models_delete_model, "models:deleteModel"),
-    (models_reveal, "models:reveal"),
     (models_toggle_disabled, "models:toggleDisabled"),
     (models_move_model_to, "models:moveModelTo"),
     (models_send_to_tool_dir, "models:sendToToolDir"),
     (models_organize_by_tags, "models:organizeByTags"),
-    // 备份与导出域（3）
+    // 备份与导出域（2；exportModelList 已由 commands::dialog 实现）
     (models_export_backup, "models:exportBackup"),
     (models_import_backup, "models:importBackup"),
-    (models_export_model_list, "models:exportModelList"),
     // Civitai 域（5）
     (models_civitai_identify, "models:civitaiIdentify"),
     (models_civitai_category, "models:civitaiCategory"),

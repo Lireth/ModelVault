@@ -99,8 +99,15 @@ fn reason_for(channel: &str) -> Option<&'static str> {
 
 fn status_for(channel: &str) -> (BackendStatus, Option<&'static str>) {
     match channel {
-        "app:getInfo" | "app:reportError" | "app:openLogs" | "window:setTheme"
-        | "models:cancelOp" => (BackendStatus::Implemented, None),
+        "app:getInfo"
+        | "app:reportError"
+        | "app:openLogs"
+        | "window:setTheme"
+        | "models:cancelOp"
+        | "models:chooseFolder"
+        | "models:chooseToolDir"
+        | "models:exportModelList"
+        | "models:reveal" => (BackendStatus::Implemented, None),
         "settings:update" => (
             BackendStatus::Partial,
             Some("设置文件读写已迁移；完整规范化/损坏恢复/写盘重试与监控联动待迁移"),
@@ -176,7 +183,7 @@ mod tests {
             .filter(|c| c.status == BackendStatus::Pending)
             .count();
         assert_eq!(implemented + partial + pending, 58);
-        assert_eq!(implemented, 5);
+        assert_eq!(implemented, 9);
         assert_eq!(partial, 2);
         for item in &contract {
             assert!(!item.command.is_empty());
