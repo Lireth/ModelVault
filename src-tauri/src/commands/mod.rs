@@ -5,6 +5,7 @@
 //! 当前阶段只实现壳层启动最小集合，后续按模块迁移补齐其余通道。
 
 pub mod app;
+pub mod fs;
 pub mod internal;
 pub mod store;
 pub mod window;

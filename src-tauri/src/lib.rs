@@ -29,6 +29,17 @@ pub fn run() {
             commands::internal::ping,
             commands::internal::internal_runtime_info,
             commands::internal::internal_emit_test_event,
+            commands::fs::fs_stat,
+            commands::fs::fs_read_text,
+            commands::fs::fs_read_bytes,
+            commands::fs::fs_write_text,
+            commands::fs::fs_create_dir,
+            commands::fs::fs_remove,
+            commands::fs::fs_rename,
+            commands::fs::fs_copy,
+            commands::fs::fs_move,
+            commands::fs::fs_walk,
+            commands::fs::fs_cancel_op,
         ])
         .setup(|app| {
             let handle = app.handle();
