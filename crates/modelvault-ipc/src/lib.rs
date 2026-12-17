@@ -5,13 +5,14 @@
 //! - 主进程 → 渲染进程事件名（`events`）
 //! - 统一结果 / 错误结构（`result`）
 //! - 稳定错误码（`errors`）
+//! - payload 结构校验（`schema`，逐项迁移自旧 `shared/ipc-schema`）
+//! - 迁移状态契约（`contract`）
 //! - 基础 DTO（`dto`）
-//!
-//! 旧 Electron 的 58 个 invoke 通道与 12 个事件通道名保持不变；Rust 命令函数
-//! 使用下划线命名，通过 `command_for` 建立一一映射，前端兼容层据此调用。
 
 pub mod channels;
+pub mod contract;
 pub mod dto;
 pub mod errors;
 pub mod events;
 pub mod result;
+pub mod schema;

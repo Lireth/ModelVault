@@ -29,6 +29,8 @@ pub mod codes {
     pub const CANCELED: &str = "E_CANCELED";
     pub const BUSINESS: &str = "E_BUSINESS";
     pub const INTERNAL: &str = "E_INTERNAL";
+    /// 通信层已建立但业务后端尚未迁移（Tauri 过渡期专用；旧 Electron 不产生该码）
+    pub const NOT_IMPLEMENTED: &str = "E_NOT_IMPLEMENTED";
 }
 
 /// 业务失败响应。
@@ -56,6 +58,13 @@ impl IpcError {
 
     pub fn internal(message: impl Into<String>) -> Self {
         Self::new(codes::INTERNAL, message)
+    }
+
+    pub fn not_implemented(channel: &str, reason: &str) -> Self {
+        Self::new(
+            codes::NOT_IMPLEMENTED,
+            format!("接口 {channel} 已完成通信层映射，业务后端尚未迁移：{reason}"),
+        )
     }
 }
 

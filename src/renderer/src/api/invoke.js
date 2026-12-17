@@ -9,7 +9,7 @@
 
 import { invoke } from '@tauri-apps/api/core'
 
-import { IMPLEMENTED_CHANNELS, INVOKE_COMMANDS } from './channels'
+import { INVOKE_COMMANDS } from './channels'
 
 /**
  * 归一化任意异常为可读文案。
@@ -63,14 +63,11 @@ export async function invokeChannel(channel, payload) {
       code: 'E_VALIDATION',
     }
   }
-  if (!IMPLEMENTED_CHANNELS.has(channel)) {
-    return {
-      error: `Tauri 基础环境尚未实现该功能（${channel}）`,
-      code: 'E_UNSUPPORTED',
-    }
-  }
   try {
-    const args = payload === undefined ? {} : { payload }
+    // 统一封装：所有旧通道均以 { payload } 形式调用已注册 Tauri command；
+    // 无参通道传 null（Option<Value> 反序列化为 None），由 Rust 统一 wrapper
+    // 完成来源校验、schema 校验、opId 取消与错误结构收敛。
+    const args = { payload: payload === undefined ? null : payload }
     const result = await invoke(command, args)
     return normalizeResult(result)
   } catch (err) {

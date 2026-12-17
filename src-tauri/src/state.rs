@@ -94,8 +94,9 @@ impl AppState {
         *guard = roots;
     }
 
-    /// 登记一个可取消文件操作；调用方需提供 ≤128 字符的非空 opId。
-    pub fn register_fs_op(&self, op_id: &str) -> Option<CancelFlag> {
+    /// 登记一个可取消操作（文件操作与旧 IPC 统一走同一注册表）；
+    /// 调用方需提供 ≤128 字符的非空 opId。
+    pub fn register_op(&self, op_id: &str) -> Option<CancelFlag> {
         let mut guard = self
             .fs_ops
             .lock()
@@ -109,7 +110,7 @@ impl AppState {
     }
 
     /// 取消指定 opId 的在途操作，命中返回 true。
-    pub fn cancel_fs_op(&self, op_id: &str) -> bool {
+    pub fn cancel_op(&self, op_id: &str) -> bool {
         if op_id.is_empty() {
             return false;
         }
@@ -127,7 +128,7 @@ impl AppState {
     }
 
     /// 操作结束后注销令牌。
-    pub fn finish_fs_op(&self, op_id: &str) {
+    pub fn finish_op(&self, op_id: &str) {
         let mut guard = self
             .fs_ops
             .lock()
@@ -136,7 +137,7 @@ impl AppState {
     }
 
     /// 生成内部操作 id（未显式传 opId 时用于进度事件关联）。
-    pub fn next_fs_op_seq(&self) -> u64 {
+    pub fn next_op_seq(&self) -> u64 {
         self.next_op_seq.fetch_add(1, Ordering::Relaxed) + 1
     }
 }
@@ -148,22 +149,22 @@ mod tests {
     #[test]
     fn fs_op_register_cancel_and_finish() {
         let state = AppState::default();
-        let token = state.register_fs_op("op-1").expect("应登记成功");
+        let token = state.register_op("op-1").expect("应登记成功");
         assert!(!token.is_cancelled());
-        assert!(state.cancel_fs_op("op-1"));
+        assert!(state.cancel_op("op-1"));
         assert!(token.is_cancelled());
-        state.finish_fs_op("op-1");
-        assert!(!state.cancel_fs_op("op-1"));
+        state.finish_op("op-1");
+        assert!(!state.cancel_op("op-1"));
     }
 
     #[test]
     fn fs_op_rejects_invalid_ids_and_capacity() {
         let state = AppState::default();
-        assert!(state.register_fs_op("").is_none());
-        assert!(state.register_fs_op(&"x".repeat(129)).is_none());
+        assert!(state.register_op("").is_none());
+        assert!(state.register_op(&"x".repeat(129)).is_none());
         for i in 0..MAX_FS_OPS {
-            assert!(state.register_fs_op(&format!("op-{i}")).is_some());
+            assert!(state.register_op(&format!("op-{i}")).is_some());
         }
-        assert!(state.register_fs_op("overflow").is_none());
+        assert!(state.register_op("overflow").is_none());
     }
 }

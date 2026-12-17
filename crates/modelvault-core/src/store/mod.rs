@@ -9,6 +9,8 @@
 pub const DATA_DIR: &str = ".modelvault";
 /// 元数据快照文件名。
 pub const DATA_FILE: &str = "store.json";
+/// 库层设置文件名（位于 `.modelvault/` 内）。
+pub const LIB_SETTINGS_FILE: &str = "settings.json";
 /// 元数据增量日志目录名。
 pub const JOURNAL_DIR: &str = "journal";
 /// 本地扫描索引文件名。

@@ -1,44 +1,97 @@
-//! 存储与设置域基础命令：`models:loadStore` / `models:chooseFolder` /
-//! `settings:update`。
+//! 存储与设置域命令：`models:loadStore` / `settings:update`。
 //!
-//! 当前为壳层联调的最小实现：返回空设置与无缓存索引，使前端正常进入首启
-//! 引导界面；真实设置读取、索引加载与扫描链路在后续阶段迁移。
+//! 当前为真实文件读写的基础迁移（保留旧文件位置/字段/分层规则）：
+//! - `settings:update`：按引导键与库键分别原子写入 `settings.json`；
+//! - `models:loadStore`：读取合并设置、模型库存在性、本地索引快照（仅快照，
+//!   不含增量日志回放与元数据覆盖）并返回旧响应形状。
+
+use std::path::Path;
 
 use serde_json::{json, Value};
-use tauri::State;
+use tauri::{AppHandle, WebviewWindow};
 
-use modelvault_ipc::result::ApiResult;
+use modelvault_core::settings::store::{
+    collect_root_statuses, read_index_snapshot, registered_folders, SettingsService,
+};
+use modelvault_ipc::result::{ApiResult, IpcError};
 
-use crate::ipc;
-use crate::state::AppState;
+use crate::ipc::wrapper;
+
+fn map_core_error(err: modelvault_core::fs::FsError) -> IpcError {
+    IpcError::new(err.code, err.message)
+}
 
 /// `models:loadStore`
 #[tauri::command]
-pub fn models_load_store() -> ApiResult<Value> {
-    ApiResult::ok(json!({
-        "settings": {},
-        "cachedIndex": null,
-        "rootStatuses": [],
-        "folderMissing": false,
-    }))
-}
-
-/// `models:chooseFolder`
-///
-/// 原生目录选择后续经 Tauri dialog 插件接入；当前返回 null（取消语义），
-/// 前端调用方按既有 `if (!folder) return` 安全处理。
-#[tauri::command]
-pub fn models_choose_folder() -> ApiResult<Option<String>> {
-    ApiResult::ok(None)
+pub async fn models_load_store(
+    app: AppHandle,
+    window: WebviewWindow,
+    payload: Option<Value>,
+) -> ApiResult<Value> {
+    wrapper::execute(
+        app,
+        window,
+        "models:loadStore",
+        payload,
+        |_payload, _ctx| async {
+            let settings = match SettingsService::load_merged().await {
+                Ok(settings) => settings,
+                Err(err) => return ApiResult::err(map_core_error(err)),
+            };
+            let folders = registered_folders(&settings);
+            let root_statuses = collect_root_statuses(&folders).await;
+            let active = settings
+                .get("modelsFolder")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .to_string();
+            let folder_missing = if active.is_empty() {
+                false
+            } else {
+                !tokio::fs::metadata(modelvault_core::paths::io_path(Path::new(&active)))
+                    .await
+                    .map(|meta| meta.is_dir())
+                    .unwrap_or(false)
+            };
+            let cached_index = if active.is_empty() || folder_missing {
+                Value::Null
+            } else {
+                match read_index_snapshot(Path::new(&active)).await {
+                    Ok(Some(index)) => index,
+                    Ok(None) => Value::Null,
+                    Err(err) => return ApiResult::err(map_core_error(err)),
+                }
+            };
+            ApiResult::ok(json!({
+                "settings": settings,
+                "cachedIndex": cached_index,
+                "folderMissing": folder_missing,
+                "rootStatuses": root_statuses,
+            }))
+        },
+    )
+    .await
 }
 
 /// `settings:update`
 #[tauri::command]
-pub fn settings_update(state: State<'_, AppState>, payload: Option<Value>) -> ApiResult<Value> {
-    let map = match ipc::payload_object(payload) {
-        Ok(map) => map,
-        Err(err) => return ApiResult::err(err),
-    };
-    let settings = state.merge_settings(&map);
-    ApiResult::ok(json!({ "settings": settings }))
+pub async fn settings_update(
+    app: AppHandle,
+    window: WebviewWindow,
+    payload: Option<Value>,
+) -> ApiResult<Value> {
+    wrapper::execute(
+        app,
+        window,
+        "settings:update",
+        payload,
+        |payload, _ctx| async move {
+            let settings = match SettingsService::update(&payload).await {
+                Ok(settings) => settings,
+                Err(err) => return ApiResult::err(map_core_error(err)),
+            };
+            ApiResult::ok(json!({ "settings": settings }))
+        },
+    )
+    .await
 }
