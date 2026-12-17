@@ -371,10 +371,10 @@ pub async fn fs_copy(app: AppHandle, payload: Option<Value>) -> ApiResult<Value>
     if let Err(err) = guard_path(state.inner(), dst_path, "fs_copy").await {
         return ApiResult::err(err);
     }
-    let op_id = optional_string(&map, "opId")
-        .unwrap_or_else(|| format!("fs-copy-{}", state.next_fs_op_seq()));
+    let op_id =
+        optional_string(&map, "opId").unwrap_or_else(|| format!("fs-copy-{}", state.next_op_seq()));
     let cancel = match map.get("opId").is_some() {
-        true => match state.register_fs_op(&op_id) {
+        true => match state.register_op(&op_id) {
             Some(token) => token,
             None => {
                 return ApiResult::err(IpcError::new(
@@ -406,7 +406,7 @@ pub async fn fs_copy(app: AppHandle, payload: Option<Value>) -> ApiResult<Value>
         .await;
 
     if map.get("opId").is_some() {
-        state.finish_fs_op(&op_id);
+        state.finish_op(&op_id);
     }
 
     match result {
@@ -456,10 +456,10 @@ pub async fn fs_move(
     if let Err(err) = guard_path(state.inner(), dst_path, "fs_move").await {
         return ApiResult::err(err);
     }
-    let op_id = optional_string(&map, "opId")
-        .unwrap_or_else(|| format!("fs-move-{}", state.next_fs_op_seq()));
+    let op_id =
+        optional_string(&map, "opId").unwrap_or_else(|| format!("fs-move-{}", state.next_op_seq()));
     let cancel = match map.get("opId").is_some() {
-        true => match state.register_fs_op(&op_id) {
+        true => match state.register_op(&op_id) {
             Some(token) => token,
             None => {
                 return ApiResult::err(IpcError::new(
@@ -491,7 +491,7 @@ pub async fn fs_move(
         .await;
 
     if map.get("opId").is_some() {
-        state.finish_fs_op(&op_id);
+        state.finish_op(&op_id);
     }
 
     match result {
@@ -531,10 +531,10 @@ pub async fn fs_walk(
     if let Err(err) = guard_path(state.inner(), root_path, "fs_walk").await {
         return ApiResult::err(err);
     }
-    let op_id = optional_string(&map, "opId")
-        .unwrap_or_else(|| format!("fs-walk-{}", state.next_fs_op_seq()));
+    let op_id =
+        optional_string(&map, "opId").unwrap_or_else(|| format!("fs-walk-{}", state.next_op_seq()));
     let cancel = match map.get("opId").is_some() {
-        true => match state.register_fs_op(&op_id) {
+        true => match state.register_op(&op_id) {
             Some(token) => token,
             None => {
                 return ApiResult::err(IpcError::new(
@@ -570,7 +570,7 @@ pub async fn fs_walk(
         )
         .await;
     if map.get("opId").is_some() {
-        state.finish_fs_op(&op_id);
+        state.finish_op(&op_id);
     }
     match result {
         Ok(result) => ApiResult::ok(result),
@@ -593,5 +593,5 @@ pub fn fs_cancel_op(app: AppHandle, payload: Option<Value>) -> ApiResult<Value> 
         Ok(target) => target,
         Err(err) => return ApiResult::err(err),
     };
-    ApiResult::ok(json!({ "ok": state.cancel_fs_op(&target) }))
+    ApiResult::ok(json!({ "ok": state.cancel_op(&target) }))
 }

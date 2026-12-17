@@ -24,6 +24,7 @@ pub const ALL_CODES: &[&str] = &[
     codes::CANCELED,
     codes::BUSINESS,
     codes::INTERNAL,
+    codes::NOT_IMPLEMENTED,
 ];
 
 /// 业务未知错误默认归类为 `E_BUSINESS`（与旧 `codeForMessage` 一致）。
@@ -44,6 +45,6 @@ mod tests {
         for code in ALL_CODES {
             assert!(set.insert(*code), "重复错误码: {code}");
         }
-        assert_eq!(set.len(), 17);
+        assert_eq!(set.len(), 18);
     }
 }

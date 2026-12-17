@@ -20,15 +20,79 @@ pub fn run() {
     let builder = tauri::Builder::default()
         .manage(AppState::default())
         .invoke_handler(tauri::generate_handler![
+            // ---- 旧 IPC 通道（58，全部注册；业务状态见 modelvault_ipc::contract） ----
+            // 应用域（9）
             commands::app::app_get_info,
             commands::app::app_report_error,
+            commands::pending::app_check_update,
+            commands::pending::app_download_update,
+            commands::pending::app_cancel_update_download,
+            commands::pending::app_install_update,
+            commands::app::app_open_logs,
+            commands::pending::app_export_diagnostics,
             commands::window::window_set_theme,
+            // 存储域（6）
             commands::store::models_load_store,
-            commands::store::models_choose_folder,
+            commands::pending::models_open_library,
+            commands::pending::models_get_detail,
+            commands::pending::models_choose_folder,
+            commands::pending::models_choose_tool_dir,
+            commands::pending::models_cross_library_overview,
+            // 设置域（1）
             commands::store::settings_update,
+            // 扫描域（4）
+            commands::pending::models_scan,
+            commands::pending::models_partial_scan,
+            commands::pending::models_cancel_scan,
+            commands::pending::models_import_models,
+            // 元数据域（14）
+            commands::pending::models_save_model_data,
+            commands::pending::models_set_meta_flags,
+            commands::pending::models_set_meta_flags_bulk,
+            commands::pending::models_record_model_open,
+            commands::pending::models_popup_menu,
+            commands::pending::models_transfer_to_library,
+            commands::pending::models_transfer_precheck,
+            commands::pending::models_set_model_tags,
+            commands::pending::models_set_model_tags_bulk,
+            commands::pending::models_set_model_params_bulk,
+            commands::pending::models_rename_tag,
+            commands::pending::models_remove_tag,
+            commands::pending::models_persistence_status,
+            commands::pending::models_repair_meta_store,
+            // 封面域（9）
+            commands::pending::models_upload_cover,
+            commands::pending::models_paste_cover,
+            commands::pending::models_set_default_cover,
+            commands::pending::models_delete_cover,
+            commands::pending::models_clear_covers,
+            commands::pending::models_clear_all_covers,
+            commands::pending::models_check_health,
+            commands::pending::models_repair_health,
+            commands::pending::models_import_cover,
+            // 文件操作域（7）
+            commands::pending::models_delete_model,
+            commands::pending::models_reveal,
+            commands::ops::models_cancel_op,
+            commands::pending::models_toggle_disabled,
+            commands::pending::models_move_model_to,
+            commands::pending::models_send_to_tool_dir,
+            commands::pending::models_organize_by_tags,
+            // 备份与导出域（3）
+            commands::pending::models_export_backup,
+            commands::pending::models_import_backup,
+            commands::pending::models_export_model_list,
+            // Civitai 域（5）
+            commands::pending::models_civitai_identify,
+            commands::pending::models_civitai_category,
+            commands::pending::models_civitai_complete,
+            commands::pending::models_civitai_import_images,
+            commands::pending::models_warmup_hash,
+            // ---- 内部基础命令 ----
             commands::internal::ping,
             commands::internal::internal_runtime_info,
             commands::internal::internal_emit_test_event,
+            // ---- 新增文件系统服务命令（11） ----
             commands::fs::fs_stat,
             commands::fs::fs_read_text,
             commands::fs::fs_read_bytes,

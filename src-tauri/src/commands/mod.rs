@@ -1,11 +1,14 @@
 //! Tauri Commands 注册模块。
 //!
 //! 命名约定：旧逻辑通道（如 `models:loadStore`）对应下划线命令名
-//! （`models_load_store`），映射表见 `modelvault_ipc::channels`。每个命令
-//! 当前阶段只实现壳层启动最小集合，后续按模块迁移补齐其余通道。
+//! （`models_load_store`），映射表见 `modelvault_ipc::channels`。全部 58 个
+//! 旧通道均已注册（已迁移/部分迁移/待迁移业务分别见各模块与
+//! `modelvault_ipc::contract`）；新增 `fs:*` 通道见 `fs` 模块。
 
 pub mod app;
 pub mod fs;
 pub mod internal;
+pub mod ops;
+pub mod pending;
 pub mod store;
 pub mod window;

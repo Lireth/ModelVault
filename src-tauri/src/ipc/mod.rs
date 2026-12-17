@@ -1,5 +1,6 @@
-//! 命令适配公共辅助（后续补齐统一 wrapper：schema 校验 / opId 取消 / 维护锁 /
-//! 错误码归类 / 慢调用耗时观测；当前先提供基础参数解析助手）。
+//! 命令适配公共辅助：统一 wrapper（来源/opId/schema/错误/耗时）与参数解析助手。
+
+pub mod wrapper;
 
 use serde_json::{Map, Value};
 
