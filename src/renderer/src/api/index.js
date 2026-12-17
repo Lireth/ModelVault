@@ -8,6 +8,7 @@
  */
 
 import { subscribe } from './events'
+import { fsApi } from './fs'
 import { invokeChannel, invokeInternal } from './invoke'
 
 /**
@@ -285,11 +286,14 @@ export function installTauriApi() {
   if (typeof window === 'undefined') return api
   const win = /** @type {any} */ (window)
   win.api = api
+  // 文件系统服务入口挂载到 window.api.fs 与 window.__MV_TAURI__.fs（旧方法面不变）
+  win.api.fs = fsApi
   if (document.documentElement) {
     document.documentElement.classList.add('tauri')
   }
   win.__MV_TAURI__ = {
     api,
+    fs: fsApi,
     ping: () => invokeInternal('ping'),
     runtimeInfo: () => invokeInternal('internal_runtime_info'),
     /**

@@ -14,6 +14,11 @@ pub const INTERNAL_READY: &str = "internal:ready";
 /// 内部事件：开发期事件链路验证（仅 debug 构建由命令触发）。
 pub const INTERNAL_TEST: &str = "internal:test";
 
+/// 文件系统事件：复制/移动进度（新增通道，非旧 12 个业务事件）。
+pub const FS_COPY_PROGRESS: &str = "fs:copyProgress";
+/// 文件系统事件：目录遍历进度。
+pub const FS_WALK_PROGRESS: &str = "fs:walkProgress";
+
 /// 向主窗口发送事件（单窗口阶段等价于广播）。
 pub fn emit_to_main<S>(app: &AppHandle, event: &str, payload: S) -> tauri::Result<()>
 where
@@ -35,6 +40,8 @@ pub fn is_known_event(channel: &str) -> bool {
     ipc_events::tauri_event_name(channel).is_some()
         || channel == INTERNAL_READY
         || channel == INTERNAL_TEST
+        || channel == FS_COPY_PROGRESS
+        || channel == FS_WALK_PROGRESS
 }
 
 /// 供命令/服务层按旧事件常量名发送事件的统一入口。

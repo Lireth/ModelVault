@@ -108,6 +108,8 @@ export const EVENT_CHANNELS = Object.freeze([
 export const INTERNAL_EVENTS = Object.freeze([
   'internal:ready',
   'internal:test',
+  'fs:copyProgress',
+  'fs:walkProgress',
 ])
 
 export const EVENT_CHANNEL_SET = new Set([

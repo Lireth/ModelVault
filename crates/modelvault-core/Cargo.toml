@@ -7,3 +7,13 @@ license = "GPL-3.0"
 publish = false
 
 [dependencies]
+dunce = "1"
+serde = { version = "1", features = ["derive"] }
+tokio = { version = "1", features = [
+  "fs",
+  "io-util",
+  "macros",
+  "rt",
+  "sync",
+  "time",
+] }

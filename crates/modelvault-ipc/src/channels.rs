@@ -79,6 +79,29 @@ pub const CHANNEL_COMMANDS: &[(&str, &str)] = &[
     ("models:warmupHash", "models_warmup_hash"),
 ];
 
+/// 新增文件系统服务通道（非旧 58 通道契约，供前端 fs 适配层调用）。
+pub const FS_CHANNEL_COMMANDS: &[(&str, &str)] = &[
+    ("fs:stat", "fs_stat"),
+    ("fs:readText", "fs_read_text"),
+    ("fs:readBytes", "fs_read_bytes"),
+    ("fs:writeText", "fs_write_text"),
+    ("fs:createDir", "fs_create_dir"),
+    ("fs:remove", "fs_remove"),
+    ("fs:rename", "fs_rename"),
+    ("fs:copy", "fs_copy"),
+    ("fs:move", "fs_move"),
+    ("fs:walk", "fs_walk"),
+    ("fs:cancelOp", "fs_cancel_op"),
+];
+
+/// 文件系统通道名 → Tauri command 名。
+pub fn fs_command_for(channel: &str) -> Option<&'static str> {
+    FS_CHANNEL_COMMANDS
+        .iter()
+        .find(|(name, _)| *name == channel)
+        .map(|(_, command)| *command)
+}
+
 /// 旧通道名 → Tauri command 名。
 pub fn command_for(channel: &str) -> Option<&'static str> {
     CHANNEL_COMMANDS
@@ -116,6 +139,20 @@ mod tests {
         for (channel, command) in CHANNEL_COMMANDS {
             assert_eq!(command_for(channel), Some(*command));
             assert_eq!(channel_for(command), Some(*channel));
+        }
+    }
+
+    #[test]
+    fn fs_channels_are_unique_and_mapped() {
+        assert_eq!(FS_CHANNEL_COMMANDS.len(), 11);
+        let mut channels = HashSet::new();
+        let mut commands = HashSet::new();
+        for (channel, command) in FS_CHANNEL_COMMANDS {
+            assert!(channels.insert(*channel), "重复 fs 通道: {channel}");
+            assert!(commands.insert(*command), "重复 fs 命令: {command}");
+            assert_eq!(fs_command_for(channel), Some(*command));
+            // 新增 fs 命令不得与旧 58 通道命令重名
+            assert!(channel_for(command).is_none());
         }
     }
 }
