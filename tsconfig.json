@@ -58,8 +58,6 @@
   },
   "include": [
     "src/shared/**/*.js",
-    "src/preload/**/*.js",
-    "src/main/**/*.js",
     "src/renderer/src/**/*.js",
     "src/renderer/src/**/*.d.ts"
   ]

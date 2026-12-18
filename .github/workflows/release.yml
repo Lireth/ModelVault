@@ -1,23 +1,22 @@
-# ModelVault 版本发布构建工作流
+# ModelVault 版本发布构建工作流（Tauri 2）
 #
-# 触发条件：推送形如 v0.1.0 的版本标签（或手动 workflow_dispatch 触发）
+# 触发条件：推送形如 v0.9.0 的版本标签（或手动 workflow_dispatch 触发）
 # 运行环境：Windows（windows-latest），与项目目标平台一致
-# 构建产物：dist/{version}/ModelVault-{version}.exe（单文件便携版，
-#           路径由 electron-builder.yml 的 output: dist/${version} 决定）
-# 产物去向：上传为 Workflow Artifact + 自动创建 GitHub Release 并附加 EXE
-# 结果通知：每步输出详细日志；构建结束写入 Job Summary；失败时输出
-#           ::error:: 注解（在 Actions 页面与检查结果中高亮显示）
-# O14 发布门禁：发布构建完整复跑 CI 同口径质量门禁（lint/格式/类型/
-#   依赖审计/覆盖率测试）后才打包，并归档 SPDX SBOM。代码签名保持可选
-#   （配置 CSC_LINK 时自动签名并校验，未配置时告警并退化为仅 SHA256 校验）
+# 构建产物：dist/{version}/ModelVault-{version}.exe（便携版，自包含单文件）
+#           dist/{version}/ModelVault_{version}_x64-setup.exe（NSIS 安装包）
+#           均为 EXE + .sha256 校验和
+# 产物去向：上传为 Workflow Artifact + 自动创建 GitHub Release 并附加全部产物
+# 发布门禁：完整复跑 CI 同口径质量门禁（lint/格式/类型/依赖审计/覆盖率测试/
+#   Rust 工作区测试）后才打包；打包后对最终便携版产物执行首次启动、旧版数据
+#   兼容、异目录运行三项真实启动冒烟，通过后才创建 Release。
+# 代码签名：配置仓库 Secrets CSC_LINK（base64 PFX）与 CSC_KEY_PASSWORD 后，
+#   Tauri 2 bundler 对主程序与 NSIS 安装包做 SHA256 Authenticode 签名；
+#   MODELVAULT_SIGNER_THUMBPRINT（证书 SHA1 指纹）构建期注入 Rust 主程序，
+#   应用内更新下载复用与安装前均强制「签名有效 + 指纹一致」。
+#   未配置证书时构建继续，应用内更新退化为仅 SHA256 校验。
 #
-# 注意：标签版本号必须与 package.json 的 version 一致，否则构建提前失败，
-#       因为 electron-builder 产物路径由 package.json 的 version 决定。
-# 手动触发（workflow_dispatch）用于完整演练「门禁 → 解析 → 校验 → 打包 →
-#       冒烟 → 归档」流程，但不会创建 GitHub Release（避免基于分支引用误发版）；
-#       版本号缺省取 package.json 的 version（#209：硬编码默认值必然随版本
-#       迭代漂移——0.1.0 默认值在 0.8.0 时代触发即失败于版本校验步），填写
-#       输入时仍须与 package.json 一致，否则构建提前失败。
+# 注意：标签版本号必须与 package.json / src-tauri/tauri.conf.json /
+#       src-tauri/Cargo.toml 三处一致，否则构建提前失败。
 
 name: Release Build
 
@@ -40,15 +39,11 @@ concurrency:
 
 jobs:
   build-windows:
-    name: Build Windows Portable EXE
+    name: Build Windows Release (Tauri 2)
     runs-on: windows-latest
-    timeout-minutes: 30
-
-    # O2：Electron / electron-builder 二进制镜像经 job 级环境变量注入
-    #（与 ci.yml 同口径，见 .npmrc 头部注释）
+    timeout-minutes: 60
     env:
-      ELECTRON_MIRROR: https://npmmirror.com/mirrors/electron/
-      ELECTRON_BUILDER_BINARIES_MIRROR: https://npmmirror.com/mirrors/electron-builder-binaries/
+      CARGO_TERM_COLOR: always
 
     steps:
       # ---------- 1. 环境准备 ----------
@@ -56,25 +51,30 @@ jobs:
       - name: 检出代码
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      # Node 口径与 ci.yml 门禁腿统一（O-6）：CI 绿即出货构建环境已逐 PR
-      # 验证，消除「验证环境与发布环境行为漂移」；此前「沿用 Node 22」为
-      # 历史遗留而非刻意选择。engines >=22.22.2 仍为开发者环境下限
       - name: 安装 Node.js 24
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '24'
-          cache: npm # 缓存 npm 依赖包
+          cache: npm
 
-      # 缓存 Electron / electron-builder 二进制（ELECTRON_MIRROR 等环境变量
-      # 指向 npmmirror，首次下载约 100MB+，缓存后大幅加速）。
-      # 键随 lock 文件变化自动失效。
-      - name: 缓存 Electron 二进制
+      - name: 准备 Rust 工具链
+        shell: pwsh
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+          rustc --version
+          cargo --version
+
+      - name: 缓存 Cargo
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
-            ~\AppData\Local\electron\Cache
-            ~\AppData\Local\electron-builder\Cache
-          key: electron-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: cargo-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: |
+            cargo-${{ runner.os }}-
 
       - name: 解析版本号
         id: ver
@@ -84,9 +84,6 @@ jobs:
           REF_NAME: ${{ github.ref_name }}
           INPUT_VERSION: ${{ inputs.version }}
         run: |
-          # 手动触发时 github.ref_name 是分支名而非标签，须改用输入框的版本号；
-          # 输入缺省时取 package.json 的 version——硬编码默认值必然随版本迭代
-          # 漂移（#209），以 package.json 为单一来源则永不失配
           if ($env:EVENT_NAME -eq "workflow_dispatch") {
             if ($env:INPUT_VERSION) {
               $tag = "v$($env:INPUT_VERSION)"
@@ -103,37 +100,37 @@ jobs:
           "tag=$tag"         >> $env:GITHUB_OUTPUT
           "version=$version" >> $env:GITHUB_OUTPUT
 
-      - name: 校验版本与 package.json 一致
+      - name: 校验版本号三处一致
         shell: pwsh
         env:
           TAG_VERSION: ${{ steps.ver.outputs.version }}
         run: |
-          $pkg = Get-Content package.json -Raw | ConvertFrom-Json
-          if ($pkg.version -ne $env:TAG_VERSION) {
-            Write-Host "::error::目标版本 v$($env:TAG_VERSION) 与 package.json version $($pkg.version) 不一致，请先更新 package.json 后重新指定版本"
+          $pkg = (Get-Content package.json -Raw | ConvertFrom-Json).version
+          $conf = (Get-Content src-tauri/tauri.conf.json -Raw | ConvertFrom-Json).version
+          $cargo = (Select-String -Path src-tauri/Cargo.toml -Pattern '^version\s*=\s*"([^"]+)"').Matches[0].Groups[1].Value
+          if ($pkg -ne $env:TAG_VERSION -or $conf -ne $env:TAG_VERSION -or $cargo -ne $env:TAG_VERSION) {
+            Write-Host "::error::版本不一致：package.json=$pkg，tauri.conf.json=$conf，Cargo.toml=$cargo，目标=$($env:TAG_VERSION)"
             exit 1
           }
           Write-Host "版本校验通过: v$($env:TAG_VERSION)"
 
-      # build/ 目录当前未放置 icon.ico 时，electron-builder 会使用默认
-      # Electron 图标打包；此处仅提醒，不阻断构建。
       - name: 检查应用图标配置
         shell: pwsh
         run: |
-          if (Test-Path "build/icon.ico") {
-            Write-Host "已检测到 build/icon.ico，将使用自定义应用图标"
-          } else {
-            Write-Host "::warning::未找到 build/icon.ico，产物将使用默认 Electron 图标。如需自定义，请提供 256×256 及以上的 icon.ico"
+          if (-not (Test-Path "src-tauri/icons/icon.ico")) {
+            Write-Host "::error::缺少应用图标 src-tauri/icons/icon.ico"
+            exit 1
           }
+          $bytes = [System.IO.File]::ReadAllBytes("src-tauri/icons/icon.ico")
+          $count = [BitConverter]::ToUInt16($bytes, 4)
+          Write-Host "已检测到应用图标 src-tauri/icons/icon.ico（$count 个尺寸条目）"
 
       # ---------- 2. 依赖安装 ----------
 
       - name: 安装依赖
         run: npm ci
 
-      # ---------- 3. 质量门禁（O14：发布构建与 CI 同口径，绿了才打包） ----------
-      # 此前发布流程仅运行单元测试：lint/类型/格式/依赖审计退化只在 PR 门禁
-      # 体现，tag 构建可能带着未过门禁的代码出货。官方发布必须完整复跑门禁。
+      # ---------- 3. 质量门禁（与 CI 同口径） ----------
 
       - name: ESLint 代码检查
         run: npm run lint
@@ -141,11 +138,9 @@ jobs:
       - name: Prettier 格式检查
         run: npm run format:check
 
-      - name: 类型检查（shared / preload / main / renderer JS）
+      - name: 类型检查（shared / renderer JS）
         run: npm run typecheck
 
-      # 供应链门禁（O14）：只审计运行时依赖（vue / fflate），high 及以上阻断；
-      # 与 ci.yml 门内审计同口径，镜像 registry 无 audit 端点，显式使用官方源
       - name: 运行时依赖漏洞审计（high 及以上阻断）
         shell: pwsh
         run: |
@@ -155,130 +150,150 @@ jobs:
             exit 1
           }
 
-      # 覆盖率门禁（防退化阈值）随测试执行强制生效，发布腿与 CI 阈值一致
-      - name: 运行单元测试（含覆盖率门禁）
+      - name: 运行渲染层单元测试（含覆盖率门禁）
         run: npm run test:coverage
 
-      # ---------- 4. 构建过程 ----------
+      - name: 运行 Rust 工作区测试
+        run: cargo test --workspace
 
-      - name: 编译主进程 / preload / 渲染进程
-        env:
-          # E1：签名者证书指纹注入主进程（运行时更新包验签依据）。
-          # 未配置 secret 时为空串，应用退化为仅 SHA256 校验。
-          MODELVAULT_SIGNER_THUMBPRINT: ${{ secrets.MODELVAULT_SIGNER_THUMBPRINT }}
-        run: npm run build
+      # ---------- 4. 代码签名准备（可选） ----------
 
-      # 不用 npm run dist（其会重复执行 build）；显式 --publish never
-      # 禁用 electron-builder 的自动发布，发布统一由下方专用步骤控制。
-      # E1：CSC_LINK / CSC_KEY_PASSWORD 为可选的 Windows 代码签名证书
-      # （base64 PFX + 密码）；配置后 electron-builder 自动签名。
-      - name: 打包单文件便携版 EXE
+      - name: 配置 Windows 代码签名（可选）
+        id: sign
+        shell: pwsh
         env:
           CSC_LINK: ${{ secrets.CSC_LINK }}
           CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
-        run: npx electron-builder --win --publish never
+        run: |
+          "sign_config=" >> $env:GITHUB_OUTPUT
+          if ([string]::IsNullOrWhiteSpace($env:CSC_LINK)) {
+            Write-Host "::warning::未配置 CSC_LINK，产物不签名；应用内更新将退化为 SHA256 校验"
+            exit 0
+          }
+          $pfxPath = Join-Path $env:RUNNER_TEMP "modelvault-sign.pfx"
+          [IO.File]::WriteAllBytes($pfxPath, [Convert]::FromBase64String($env:CSC_LINK))
+          $password = ConvertTo-SecureString $env:CSC_KEY_PASSWORD -AsPlainText -Force
+          $cert = Import-PfxCertificate -FilePath $pfxPath -CertStoreLocation Cert:\CurrentUser\My -Password $password
+          Remove-Item $pfxPath -Force
+          $thumb = ($cert.Thumbprint -replace '[^a-fA-F0-9]', '').ToUpper()
+          $cfg = @{
+            bundle = @{
+              windows = @{
+                certificateThumbprint = $thumb
+                digestAlgorithm = "sha256"
+                timestampUrl = "http://timestamp.digicert.com"
+              }
+            }
+          } | ConvertTo-Json -Depth 6
+          Set-Content -Path "tauri-sign.conf.json" -Value $cfg -Encoding utf8
+          "sign_config=tauri-sign.conf.json" >> $env:GITHUB_OUTPUT
+          Write-Host "已导入签名证书，指纹: $thumb"
 
-      # ---------- 4. 构建产物验证 ----------
+      # ---------- 5. 构建过程 ----------
 
-      - name: 验证构建产物
+      - name: 构建便携版 EXE 与 NSIS 安装包
+        shell: pwsh
+        env:
+          # 构建期把发布者证书指纹注入 Rust 主程序（应用内更新验签依据）
+          MODELVAULT_SIGNER_THUMBPRINT: ${{ secrets.MODELVAULT_SIGNER_THUMBPRINT }}
+          SIGN_CONFIG: ${{ steps.sign.outputs.sign_config }}
+        run: |
+          if (-not [string]::IsNullOrWhiteSpace($env:SIGN_CONFIG)) {
+            node scripts/build-release.mjs -- --config $env:SIGN_CONFIG
+          } else {
+            node scripts/build-release.mjs
+          }
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      # ---------- 6. 构建产物验证 ----------
+
+      - name: 验证构建产物与校验和
         id: artifact
         shell: pwsh
         env:
           VERSION: ${{ steps.ver.outputs.version }}
         run: |
-          $exePath = "dist/$($env:VERSION)/ModelVault-$($env:VERSION).exe"
+          $portable = "dist/$($env:VERSION)/ModelVault-$($env:VERSION).exe"
+          $portableSum = "$portable.sha256"
+          if (-not (Test-Path $portable)) { Write-Host "::error::未找到预期便携版产物 $portable"; exit 1 }
+          if (-not (Test-Path $portableSum)) { Write-Host "::error::缺少校验和 $portableSum"; exit 1 }
+          $installer = Get-ChildItem "dist/$($env:VERSION)" -Filter "*setup.exe" | Select-Object -First 1
+          if (-not $installer) { Write-Host "::error::未找到 NSIS 安装包"; exit 1 }
+          $installerSum = "$($installer.FullName).sha256"
+          if (-not (Test-Path $installerSum)) { Write-Host "::error::缺少安装包校验和"; exit 1 }
 
-          if (-not (Test-Path $exePath)) {
-            Write-Host "::error::未找到预期产物 $exePath"
-            Get-ChildItem dist -Recurse | ForEach-Object { Write-Host $_.FullName }
+          $portableItem = Get-Item $portable
+          $sizeMB = [math]::Round($portableItem.Length / 1MB, 2)
+          if ($portableItem.Length -lt 2MB) {
+            Write-Host "::error::便携版体积异常（$sizeMB MB），可能构建不完整"
             exit 1
           }
+          $expected = (Get-Content $portableSum -Raw).Split(' ')[0].Trim()
+          $actual = (Get-FileHash $portable -Algorithm SHA256).Hash.ToLower()
+          if ($expected -ne $actual) { Write-Host "::error::便携版 SHA256 不匹配"; exit 1 }
 
-          $exe = Get-Item $exePath
-          $sizeMB = [math]::Round($exe.Length / 1MB, 2)
-          if ($exe.Length -lt 10MB) {
-            Write-Host "::error::产物体积异常（$sizeMB MB，Electron 便携版应大于 10MB），可能打包不完整"
-            exit 1
-          }
+          Write-Host "产物验证通过: $portable（$sizeMB MB）"
+          Write-Host "安装包: $($installer.FullName)（$([math]::Round($installer.Length / 1MB, 2)) MB）"
+          "portable=$($portableItem.FullName)" >> $env:GITHUB_OUTPUT
+          "installer=$($installer.FullName)" >> $env:GITHUB_OUTPUT
+          "installer_name=$($installer.Name)" >> $env:GITHUB_OUTPUT
+          "size=$sizeMB" >> $env:GITHUB_OUTPUT
 
-          Write-Host "产物验证通过: $exePath（$sizeMB MB）"
-          "path=$($exe.FullName)" >> $env:GITHUB_OUTPUT
-          "size=$sizeMB"          >> $env:GITHUB_OUTPUT
-
-      # P0-2：发布产物启动冒烟。portable EXE 仅在标签构建产出（asar 布局、
-      # maximum 压缩与便携桩解压启动链路均与 --dir 产物不同），此前从未真实
-      # 启动验证过，坏产物会直接进入 Release。复用 scripts/smoke.mjs（V-05
-      # 检查项：主窗口/生产页面加载/图片协议/preload+IPC 往返/缩略图渲染），
-      # SMOKE_APP_DIR 指向产物目录，运行器按 ModelVault-<version>.exe 候选
-      # 定位单文件便携版真实启动；便携桩首次启动需解压到临时目录，
-      # 启动超时放宽到 5 分钟。
-      - name: 启动冒烟（portable EXE）
-        shell: pwsh
-        env:
-          SMOKE_APP_DIR: dist/${{ steps.ver.outputs.version }}
-          # 单位毫秒：便携桩首次启动需解压到临时目录，放宽到 5 分钟
-          SMOKE_TIMEOUT_MS: '300000'
-        run: node scripts/smoke.mjs --packaged
-
-      # D3：生成 SHA256 校验和文件，供用户校验下载完整性
-      - name: 生成 SHA256 校验和
-        id: checksum
-        shell: pwsh
-        env:
-          VERSION: ${{ steps.ver.outputs.version }}
-        run: |
-          $exePath = "dist/$($env:VERSION)/ModelVault-$($env:VERSION).exe"
-          $hash = (Get-FileHash -Path $exePath -Algorithm SHA256).Hash.ToLower()
-          $checksumFile = "dist/$($env:VERSION)/ModelVault-$($env:VERSION).exe.sha256"
-          # 标准格式："<hash>  <文件名>"，与 sha256sum -c 兼容
-          Set-Content -Path $checksumFile -Value "$hash  ModelVault-$($env:VERSION).exe" -Encoding ascii
-          Write-Host "SHA256: $hash"
-          Write-Host "校验和文件: $checksumFile"
-          "file=$checksumFile" >> $env:GITHUB_OUTPUT
-
-      # E1：校验 EXE Authenticode 签名。配置了签名证书时必须 Valid，
-      # 且指纹与 MODELVAULT_SIGNER_THUMBPRINT 一致；未配置证书时仅警告。
+      # E1：校验 EXE Authenticode 签名。配置了签名证书时必须 Valid；
+      # 未配置证书时仅警告。
       - name: 校验代码签名（E1）
         shell: pwsh
         env:
           VERSION: ${{ steps.ver.outputs.version }}
-          CSC_LINK: ${{ secrets.CSC_LINK }}
+          SIGN_CONFIG: ${{ steps.sign.outputs.sign_config }}
           EXPECTED_THUMBPRINT: ${{ secrets.MODELVAULT_SIGNER_THUMBPRINT }}
         run: |
-          $exePath = "dist/$($env:VERSION)/ModelVault-$($env:VERSION).exe"
-          $sig = Get-AuthenticodeSignature -LiteralPath $exePath
-          $hasCert = -not [string]::IsNullOrWhiteSpace($env:CSC_LINK)
+          $portable = "dist/$($env:VERSION)/ModelVault-$($env:VERSION).exe"
+          $installer = (Get-ChildItem "dist/$($env:VERSION)" -Filter "*setup.exe" | Select-Object -First 1).FullName
+          $hasCert = -not [string]::IsNullOrWhiteSpace($env:SIGN_CONFIG)
 
-          if ($sig.Status -ne "Valid") {
-            if ($hasCert) {
-              Write-Host "::error::已配置代码签名证书，但产物签名状态为 $($sig.Status)"
-              exit 1
+          foreach ($file in @($portable, $installer)) {
+            $sig = Get-AuthenticodeSignature -LiteralPath $file
+            if ($sig.Status -ne "Valid") {
+              if ($hasCert) {
+                Write-Host "::error::已配置代码签名证书，但 $file 签名状态为 $($sig.Status)"
+                exit 1
+              }
+              Write-Host "::warning::未配置 CSC_LINK，$file 未签名；应用内更新将退化为 SHA256 校验"
+              continue
             }
-            Write-Host "::warning::未配置 CSC_LINK，产物未签名；应用内更新将退化为 SHA256 校验"
-            exit 0
+            $thumb = $sig.SignerCertificate.Thumbprint
+            Write-Host "代码签名有效：$file -> $($sig.SignerCertificate.Subject)（$thumb）"
+            if ($hasCert -and -not [string]::IsNullOrWhiteSpace($env:EXPECTED_THUMBPRINT)) {
+              $expected = ($env:EXPECTED_THUMBPRINT -replace '[^a-fA-F0-9]', '').ToUpper()
+              $actual = ($thumb -replace '[^a-fA-F0-9]', '').ToUpper()
+              if ($actual -ne $expected) {
+                Write-Host "::error::$file 签名证书指纹与 MODELVAULT_SIGNER_THUMBPRINT 不一致（实际 $thumb）"
+                exit 1
+              }
+            }
           }
 
-          $thumb = $sig.SignerCertificate.Thumbprint
-          Write-Host "代码签名有效：$($sig.SignerCertificate.Subject)"
-          Write-Host "证书指纹：$thumb"
-          if (-not [string]::IsNullOrWhiteSpace($env:EXPECTED_THUMBPRINT)) {
-            $expected = ($env:EXPECTED_THUMBPRINT -replace '[^a-fA-F0-9]', '').ToUpper()
-            $actual = ($thumb -replace '[^a-fA-F0-9]', '').ToUpper()
-            if ($actual -ne $expected) {
-              Write-Host "::error::签名证书指纹与 MODELVAULT_SIGNER_THUMBPRINT 不一致（实际 $thumb）"
-              exit 1
-            }
-          } else {
-            Write-Host "::warning::未配置 MODELVAULT_SIGNER_THUMBPRINT，应用内更新不会强制校验发布者指纹"
-          }
+      # 发布产物启动冒烟：首次启动 / 旧版数据兼容 / 异目录运行，
+      # 直接使用最终要发布的便携版 EXE。
+      - name: 启动冒烟（便携版 EXE）
+        shell: pwsh
+        env:
+          SMOKE_EXE: dist/${{ steps.ver.outputs.version }}/ModelVault-${{ steps.ver.outputs.version }}.exe
+        run: |
+          node scripts/tauri-smoke.mjs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          node scripts/tauri-smoke.mjs --legacy
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          node scripts/tauri-smoke.mjs --relocated
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       # O14 供应链可追溯：生成 SPDX SBOM 并归档为 Workflow Artifact
-      # （npm 内置 sbom，读取 package-lock，无需额外依赖）
       - name: 生成 SBOM（SPDX）
         shell: bash
         run: npm sbom --sbom-format=spdx > sbom.spdx.json
 
-      # ---------- 5. 发布与产物归档 ----------
+      # ---------- 7. 发布与产物归档 ----------
 
       - name: 上传 Workflow Artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -287,22 +302,26 @@ jobs:
           path: |
             dist/${{ steps.ver.outputs.version }}/ModelVault-${{ steps.ver.outputs.version }}.exe
             dist/${{ steps.ver.outputs.version }}/ModelVault-${{ steps.ver.outputs.version }}.exe.sha256
+            dist/${{ steps.ver.outputs.version }}/${{ steps.artifact.outputs.installer_name }}
+            dist/${{ steps.ver.outputs.version }}/${{ steps.artifact.outputs.installer_name }}.sha256
             sbom.spdx.json
           if-no-files-found: error
           retention-days: 30
 
       # 手动触发仅调试打包流程，不创建 Release，避免在分支引用上误发版
-      - name: 创建 GitHub Release 并附加 EXE 与校验和
+      - name: 创建 GitHub Release 并附加 EXE、安装包与校验和
         if: github.event_name != 'workflow_dispatch'
         uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v3.0.5
         with:
           files: |
             dist/${{ steps.ver.outputs.version }}/ModelVault-${{ steps.ver.outputs.version }}.exe
             dist/${{ steps.ver.outputs.version }}/ModelVault-${{ steps.ver.outputs.version }}.exe.sha256
-          generate_release_notes: true # 自动根据提交生成 Release Notes
+            dist/${{ steps.ver.outputs.version }}/${{ steps.artifact.outputs.installer_name }}
+            dist/${{ steps.ver.outputs.version }}/${{ steps.artifact.outputs.installer_name }}.sha256
+          generate_release_notes: true
           fail_on_unmatched_files: true
 
-      # ---------- 6. 构建结果通知 ----------
+      # ---------- 8. 构建结果通知 ----------
 
       - name: 写入构建成功摘要
         if: success()
@@ -312,6 +331,7 @@ jobs:
           TAG: ${{ steps.ver.outputs.tag }}
           VERSION: ${{ steps.ver.outputs.version }}
           SIZE: ${{ steps.artifact.outputs.size }}
+          INSTALLER_NAME: ${{ steps.artifact.outputs.installer_name }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
           RELEASE_URL: ${{ github.server_url }}/${{ github.repository }}/releases/tag/${{ steps.ver.outputs.tag }}
         run: |
@@ -325,9 +345,9 @@ jobs:
 
           | 项目 | 值 |
           | ---- | -- |
-          | 产物 | ``ModelVault-$env:VERSION.exe`` |
-          | 体积 | $env:SIZE MB |
-          | 启动冒烟 | ✅ portable EXE 启动检查通过 |
+          | 便携版 | ``ModelVault-$env:VERSION.exe``（$env:SIZE MB） |
+          | 安装包 | ``$env:INSTALLER_NAME`` |
+          | 启动冒烟 | ✅ 首次启动 / 旧版数据兼容 / 异目录运行均通过 |
           | 运行日志 | [查看详情]($env:RUN_URL) |
 
           $releaseLine
@@ -348,8 +368,8 @@ jobs:
           构建未成功，请前往 [运行日志]($url) 排查问题。
 
           常见原因：
-          - 版本号与 ``package.json`` 的 ``version`` 不一致（手动触发填写了输入框时）
-          - 单元测试失败
-          - electron-builder 打包报错（检查 ``build/`` 目录与图标配置）
-          - 发布产物启动冒烟失败（便携版 EXE 未能启动或检查项未通过，见「启动冒烟」步骤日志）
+          - 版本号三处不一致（package.json / tauri.conf.json / Cargo.toml）
+          - 单元测试或 Rust 测试失败
+          - Tauri 打包报错（检查 ``src-tauri/icons/icon.ico`` 与 NSIS 构建日志）
+          - 发布产物启动冒烟失败（见「启动冒烟」步骤日志）
           "@

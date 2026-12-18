@@ -1,0 +1,46 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "ModelVault",
+  "version": "0.9.0",
+  "identifier": "com.modelvault.app",
+  "build": {
+    "beforeDevCommand": "npm run vite:dev",
+    "devUrl": "http://localhost:5173",
+    "beforeBuildCommand": "npm run vite:build",
+    "frontendDist": "../dist-tauri/renderer"
+  },
+  "app": {
+    "windows": [],
+    "security": {
+      "csp": "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: mvimg: civimg: http://mvimg.localhost http://civimg.localhost; media-src 'self' civimg: http://civimg.localhost; object-src 'none'; base-uri 'self'; form-action 'none'; frame-src 'none'"
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": ["nsis"],
+    "publisher": "ModelVault Team",
+    "copyright": "Copyright © 2026 ModelVault Team",
+    "category": "Utility",
+    "shortDescription": "ModelVault（模匣）—— Windows 平台本地 AI 绘画模型管理软件",
+    "longDescription": "ModelVault（模匣）是面向 Windows 平台的本地 AI 绘画模型管理软件，支持模型扫描分类、封面与元数据管理、多模型库、跨库传输、Civitai 识别、备份恢复与模型库体检。",
+    "license": "GPL-3.0",
+    "icon": ["icons/icon.ico"],
+    "windows": {
+      "digestAlgorithm": "sha256",
+      "timestampUrl": "http://timestamp.digicert.com",
+      "allowDowngrades": false,
+      "webviewInstallMode": {
+        "type": "downloadBootstrapper",
+        "silent": true
+      },
+      "nsis": {
+        "installMode": "currentUser",
+        "languages": ["SimpChinese", "English"],
+        "compression": "lzma",
+        "installerIcon": "icons/icon.ico",
+        "uninstallerIcon": "icons/icon.ico",
+        "startMenuFolder": "ModelVault"
+      }
+    }
+  }
+}

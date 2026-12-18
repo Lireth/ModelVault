@@ -24,18 +24,19 @@ import {
  * 「文案/常量漂移」留给人工 review。
  */
 
-const root = path.resolve(
+const projectRoot = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
   '..',
-  'src',
 )
+const root = path.join(projectRoot, 'src')
 
 /**
- * 递归读取目录下全部 js 源文本（拼接为一个可搜索的大字符串）
+ * 递归读取目录下指定扩展名的源文本（拼接为一个可搜索的大字符串）
  * @param {string} dir 起始目录
+ * @param {string[]} [extensions] 参与扫描的文件扩展名
  * @returns {Promise<string>}
  */
-async function readSourceTree(dir) {
+async function readSourceTree(dir, extensions = ['.js']) {
   /** @type {string[]} */
   const parts = []
   /**
@@ -48,12 +49,29 @@ async function readSourceTree(dir) {
       const abs = path.join(current, entry.name)
       if (entry.isDirectory()) {
         await walk(abs)
-      } else if (entry.isFile() && entry.name.endsWith('.js')) {
+      } else if (
+        entry.isFile() &&
+        extensions.some((ext) => entry.name.endsWith(ext))
+      ) {
         parts.push(await fs.readFile(abs, 'utf-8'))
       }
     }
   }
   await walk(dir)
+  return parts.join('\n')
+}
+
+/**
+ * 读取全部生产源码（前端 JS + Rust 业务核心与 Tauri 命令层）：
+ * Tauri 迁移后错误文案产出点位于 Rust `modelvault-core` / `src-tauri`。
+ * @returns {Promise<string>}
+ */
+async function readProductionSource() {
+  const parts = await Promise.all([
+    readSourceTree(root, ['.js']),
+    readSourceTree(path.join(projectRoot, 'src-tauri', 'src'), ['.rs']),
+    readSourceTree(path.join(projectRoot, 'crates'), ['.rs']),
+  ])
   return parts.join('\n')
 }
 
@@ -83,7 +101,7 @@ describe('文案 → 错误码兼容映射对账', () => {
   })
 
   it('每个映射键仍能在源码中找到产出点（文案改名即失败）', async () => {
-    const source = await readSourceTree(root)
+    const source = await readProductionSource()
     /** @type {string[]} */
     const stale = []
     for (const message of Object.keys(EXACT_MESSAGE_CODES)) {

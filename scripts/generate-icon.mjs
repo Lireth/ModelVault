@@ -2,15 +2,16 @@ import { readFileSync, writeFileSync, mkdirSync } from 'node:fs'
 import { inflateSync, deflateSync } from 'node:zlib'
 
 /**
- * 应用图标生成脚本（D7）：读取 build/icon.png（源图，建议 512×512 以上），
- * 缩放出多尺寸（16–256）后打包为 build/icon.ico（PNG 压缩条目，Vista+ 支持）。
+ * 应用图标生成脚本（D7）：读取 src-tauri/icons/icon.png（源图，建议 512×512
+ * 以上），缩放出多尺寸（16–256）后打包为 src-tauri/icons/icon.ico（PNG 压缩
+ * 条目，Vista+ 支持；Tauri 2 bundle.icon 引用）。
  * 支持源图格式：8-bit、非隔行、灰度(0)/RGB(2)/RGBA(6) PNG。
  * 重新生成：node scripts/generate-icon.mjs
  */
 
 const SIZES = [16, 24, 32, 48, 64, 128, 256]
-const SOURCE = 'build/icon.png'
-const TARGET = 'build/icon.ico'
+const SOURCE = 'src-tauri/icons/icon.png'
+const TARGET = 'src-tauri/icons/icon.ico'
 
 /* ---------------- PNG 解码（8-bit 非隔行，color type 0/2/6） ---------------- */
 
@@ -218,7 +219,7 @@ for (const { size, png } of pngs) {
   offset += png.length
 }
 
-mkdirSync('build', { recursive: true })
+mkdirSync('src-tauri/icons', { recursive: true })
 writeFileSync(
   TARGET,
   Buffer.concat([header, ...entries, ...pngs.map((p) => p.png)]),

@@ -51,6 +51,11 @@ export const IPC_ERROR = Object.freeze({
   BUSINESS: 'E_BUSINESS',
   /** 未预期异常（代码缺陷/未知错误） */
   INTERNAL: 'E_INTERNAL',
+  /**
+   * Tauri 过渡期专用：通信层已建立但业务后端尚未迁移
+   * （Electron 构建不产生该码；仅新增，不影响既有分支）
+   */
+  NOT_IMPLEMENTED: 'E_NOT_IMPLEMENTED',
 })
 
 /**
@@ -114,6 +119,9 @@ export function codeForMessage(message) {
   const text = typeof message === 'string' ? message.trim() : ''
   if (!text) return IPC_ERROR.BUSINESS
   if (EXACT_MESSAGE_CODES[text]) return EXACT_MESSAGE_CODES[text]
+  if (text.includes('已完成通信层映射，业务后端尚未迁移')) {
+    return IPC_ERROR.NOT_IMPLEMENTED
+  }
   // schema 门禁文案统一归入 VALIDATION，避免把结构错误误报为业务拒绝
   if (
     SCHEMA_MESSAGE_RE.test(text) ||

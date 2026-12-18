@@ -22,8 +22,7 @@ async function mountSettings() {
   window.api.app.getInfo = vi.fn().mockResolvedValue({
     name: 'modelvault',
     version: '0.1.0',
-    electron: '44.0.0',
-    node: '22.0.0',
+    tauri: '2.13.0',
     platform: 'win32',
   })
   const wrapper = mount(SettingsPage)
@@ -163,7 +162,7 @@ describe('SettingsPage 日志与诊断入口（B-04）', () => {
     expect(writeText).toHaveBeenCalledTimes(1)
     const text = writeText.mock.calls[0][0]
     expect(text).toContain('0.1.0')
-    expect(text).toContain('44.0.0')
+    expect(text).toContain('2.13.0')
     expect(text).toContain('win32')
     wrapper.unmount()
   })

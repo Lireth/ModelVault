@@ -1,0 +1,45 @@
+[package]
+name = "modelvault-core"
+version = "0.9.0"
+description = "ModelVault 业务核心层（纯 Rust，不依赖 Tauri）"
+edition = "2021"
+license = "GPL-3.0"
+publish = false
+
+[dependencies]
+crc32fast = "1"
+dunce = "1"
+flate2 = "1"
+image = { version = "0.25", default-features = false, features = [
+  "bmp",
+  "gif",
+  "jpeg",
+  "png",
+  "webp",
+] }
+reqwest = { version = "0.13", default-features = false, features = [
+  "charset",
+  "cookies",
+  "http2",
+  "native-tls",
+  "socks",
+  "stream",
+  "system-proxy",
+] }
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+sha2 = "0.11"
+tokio = { version = "1", features = [
+  "fs",
+  "io-util",
+  "macros",
+  "net",
+  "rt",
+  "rt-multi-thread",
+  "sync",
+  "time",
+] }
+url = "2"
+
+[dev-dependencies]
+tempfile = "3"

@@ -23,6 +23,8 @@ import VirtualModelGrid from './components/VirtualModelGrid.vue'
 import VirtualModelList from './components/VirtualModelList.vue'
 import { useGlobalShortcuts } from './composables/useGlobalShortcuts'
 import { useMainProcessEvents } from './composables/useMainProcessEvents'
+import { isTauriRuntime } from './api/platform'
+import { subscribeTauriDragDrop } from './api/drag-drop'
 import { MAX_IMPORT_PATHS } from '../../shared/app-enums'
 import { MODEL_EXTENSION_SET } from '../../shared/model-extensions'
 import {
@@ -239,17 +241,18 @@ function onWindowDragLeave() {
   }, 150)
 }
 
-async function onWindowDrop(e) {
-  // 业务接收区（封面拖图等）已处理：不再重复走模型导入
-  const handledByBusiness = e.defaultPrevented
-  const hasFiles = hasDroppedFiles(e.dataTransfer)
-  if (hasFiles) e.preventDefault()
-  clearDropHideTimer()
-  dropDepth = 0
-  dropActive.value = false
-  if (!hasFiles || handledByBusiness) return
-
-  const paths = modelPathsFromDrop(e.dataTransfer)
+/**
+ * 模型拖放导入统一处理（Electron 路径解析后与 Tauri 原生拖放共用）：
+ * 默认复制入台；按住 Shift 松开则移动入台（与资源管理器拖放语义近似）。
+ * @param {string[]} rawPaths 拖入文件的绝对路径列表
+ * @param {boolean} shiftKey 是否按住 Shift
+ */
+async function handleImportDropPaths(rawPaths, shiftKey) {
+  const paths = (Array.isArray(rawPaths) ? rawPaths : []).filter((p) => {
+    if (typeof p !== 'string' || !p) return false
+    const name = p.split(/[\\/]/).pop() || ''
+    return isSupportedModelFile(name)
+  })
   if (paths.length === 0) {
     toast(
       'warn',
@@ -263,18 +266,75 @@ async function onWindowDrop(e) {
       `一次最多导入 ${MAX_IMPORT_PATHS} 个模型，已截取前 ${MAX_IMPORT_PATHS} 个`,
     )
   }
-  // 默认复制入台；按住 Shift 松开则移动入台（与资源管理器拖放语义近似）
   await importModels(
-    e.shiftKey ? 'move' : 'copy',
+    shiftKey ? 'move' : 'copy',
     paths.slice(0, MAX_IMPORT_PATHS),
   )
 }
+
+async function onWindowDrop(e) {
+  // 业务接收区（封面拖图等）已处理：不再重复走模型导入
+  const handledByBusiness = e.defaultPrevented
+  const hasFiles = hasDroppedFiles(e.dataTransfer)
+  if (hasFiles) e.preventDefault()
+  clearDropHideTimer()
+  dropDepth = 0
+  dropActive.value = false
+  if (!hasFiles || handledByBusiness) return
+
+  const paths = modelPathsFromDrop(e.dataTransfer)
+  await handleImportDropPaths(paths, e.shiftKey)
+}
+
+/** Tauri 原生拖放事件（Rust 接管 OS 拖放，路径由 tauri://drag-* 事件提供） */
+function onTauriDragDrop(event) {
+  if (event.type === 'enter') {
+    clearDropHideTimer()
+    if (event.businessTarget) {
+      dropDepth = 0
+      dropActive.value = false
+      return
+    }
+    dropDepth = 1
+    dropActive.value = true
+    return
+  }
+  if (event.type === 'over') {
+    clearDropHideTimer()
+    if (event.businessTarget) {
+      dropDepth = 0
+      dropActive.value = false
+    } else {
+      dropActive.value = true
+    }
+    return
+  }
+  if (event.type === 'leave') {
+    clearDropHideTimer()
+    dropDepth = 0
+    dropActive.value = false
+    return
+  }
+  if (event.type === 'drop') {
+    clearDropHideTimer()
+    dropDepth = 0
+    dropActive.value = false
+    if (event.businessTarget) return
+    void handleImportDropPaths(event.paths, event.shiftKey)
+  }
+}
+
+/** Tauri 拖放订阅取消函数 */
+let unsubscribeTauriDrop = null
 
 onMounted(async () => {
   window.addEventListener('dragenter', onWindowDragEnter)
   window.addEventListener('dragleave', onWindowDragLeave)
   window.addEventListener('dragover', onWindowDragOver)
   window.addEventListener('drop', onWindowDrop)
+  if (isTauriRuntime()) {
+    unsubscribeTauriDrop = subscribeTauriDragDrop(onTauriDragDrop)
+  }
   // 返回顶部按钮：监听内容区滚动（rAF 合帧，仅驱动显隐）
   scrollEl.value?.addEventListener('scroll', onContentScroll, { passive: true })
   // 订阅主进程事件（扫描进度/菜单动作/缩略图/落盘失败/目录变更/哈希预热）
@@ -284,6 +344,8 @@ onMounted(async () => {
 
 onUnmounted(() => {
   clearDropHideTimer()
+  unsubscribeTauriDrop?.()
+  unsubscribeTauriDrop = null
   window.removeEventListener('dragenter', onWindowDragEnter)
   window.removeEventListener('dragleave', onWindowDragLeave)
   window.removeEventListener('dragover', onWindowDragOver)

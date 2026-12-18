@@ -1,0 +1,50 @@
+[package]
+name = "modelvault-desktop"
+version = "0.9.0"
+description = "ModelVault（模匣）Tauri 2 桌面壳"
+authors = ["ModelVault Team"]
+edition = "2021"
+rust-version = "1.77.2"
+license = "GPL-3.0"
+publish = false
+
+[lib]
+name = "modelvault_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[[bin]]
+name = "ModelVault"
+path = "src/main.rs"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+base64 = "0.23"
+modelvault-core = { path = "../crates/modelvault-core" }
+modelvault-ipc = { path = "../crates/modelvault-ipc" }
+png = "0.18"
+reqwest = { version = "0.13", default-features = false }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.11"
+tauri = { version = "2", features = [] }
+tauri-plugin-clipboard-manager = "2"
+# 关闭 Linux GTK 默认特性：本应用仅面向 Windows，避免拉入未使用的 gtk/x11 依赖树
+tauri-plugin-dialog = { version = "2", default-features = false }
+tauri-plugin-single-instance = "2"
+tokio = { version = "1", features = ["fs", "sync"] }
+url = "2"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = [
+  "Win32_Foundation",
+  "Win32_Globalization",
+  "Win32_Storage_FileSystem",
+  "Win32_System_LibraryLoader",
+  "Win32_System_SystemInformation",
+  "Win32_System_Threading",
+  "Win32_UI_Input_KeyboardAndMouse",
+  "Win32_UI_Shell",
+  "Win32_UI_WindowsAndMessaging",
+] }
