@@ -275,7 +275,7 @@ pub fn on_setup(app: &mut tauri::App) -> tauri::Result<()> {
         .browser_accelerator_keys(false)
         .zoom_hotkeys_enabled(false)
         // 发布版不启用 DevTools；开发期通过 Rust 快捷键命令显式打开
-        .devtools(cfg!(debug_assertions))
+        .devtools(super::platform::is_dev())
         .background_color(Color(
             initial_colors.0,
             initial_colors.1,
@@ -283,9 +283,12 @@ pub fn on_setup(app: &mut tauri::App) -> tauri::Result<()> {
             255,
         ))
         .on_navigation(move |url| {
-            let allowed = is_allowed_navigation(url.as_str(), cfg!(debug_assertions));
+            let allowed = is_allowed_navigation(url.as_str(), super::platform::is_dev());
             if !allowed {
-                eprintln!("[ModelVault] 已阻止渲染页面的导航请求");
+                eprintln!(
+                    "[ModelVault] 已阻止渲染页面的导航请求: {}",
+                    super::platform::security::sanitize_log_text(url.as_str())
+                );
             }
             allowed
         })

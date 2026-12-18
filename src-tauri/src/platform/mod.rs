@@ -18,8 +18,12 @@ pub fn app_version() -> &'static str {
 }
 
 /// 是否开发构建。
+///
+/// 与 `tauri::is_dev()` 对齐（由 `custom-protocol` feature 决定）：`tauri build`
+/// 会启用该 feature 进入生产模式；`cargo build` 无论 debug/release 均按开发模式
+/// 加载 `devUrl`，此时必须允许开发服务器导航。
 pub fn is_dev() -> bool {
-    cfg!(debug_assertions)
+    tauri::is_dev()
 }
 
 /// 运行环境名称（用于日志/诊断）。

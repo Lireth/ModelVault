@@ -96,6 +96,11 @@ pub async fn ensure_root_store(app: &AppHandle, root: &Path) -> Result<(), IpcEr
         meta.load(Some(root.to_path_buf())).await;
     }
     state.set_current_root(Some(root.to_path_buf()));
+    state
+        .thumb_owners
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .clear();
     app.state::<MediaRuntime>()
         .set_current_root(Some(root.to_path_buf()));
     Ok(())

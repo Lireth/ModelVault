@@ -8,9 +8,7 @@ use serde_json::{json, Value};
 
 use crate::fs::{CancelFlag, CopyOptions, FileSystemService};
 use crate::paths::io_path;
-use crate::scan::sidecar::{
-    sidecar_base_of, sidecar_files_for, stat_sidecar_set, SIDECAR_PREVIEW_EXTS,
-};
+use crate::scan::sidecar::{sidecar_base_of, sidecar_files_for, stat_sidecar_set};
 use crate::scan::MODEL_EXTENSIONS;
 
 /// 导入时随模型一并搬运的 sidecar 后缀。

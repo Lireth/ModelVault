@@ -164,6 +164,7 @@ pub fn run() {
             );
             commands::update::schedule_startup_update_check(handle.clone());
             tasks::schedule_auto_backup(handle.clone());
+            tasks::schedule_store_error_watch(handle.clone());
             Ok(())
         })
         .on_menu_event(|app, event| {

@@ -247,6 +247,8 @@ async fn watcher_loop(
     }
     let mut pending: Vec<String> = Vec::new();
     let mut deadline: Option<Instant> = None;
+    let mut idle_rounds: usize = 0;
+    let mut error_retries: usize = 0;
     loop {
         if cancel.is_cancelled() {
             return;
@@ -267,11 +269,19 @@ async fn watcher_loop(
         let sleep = if deadline.is_some() {
             Duration::from_millis(100)
         } else {
-            Duration::from_millis(2000)
+            Duration::from_millis(WATCHER_IDLE_BACKOFF_MS[idle_rounds.min(3)])
         };
         tokio::time::sleep(sleep).await;
         if cancel.is_cancelled() {
             return;
+        }
+        // 与旧 O8 一致：主窗口不可见时不做目录树读取（避免后台常驻 IO）
+        let visible = app
+            .get_webview_window("main")
+            .map(|window| window.is_visible().unwrap_or(true))
+            .unwrap_or(true);
+        if !visible {
+            continue;
         }
         let busy = app
             .state::<AppState>()
@@ -287,6 +297,33 @@ async fn watcher_loop(
         if busy {
             continue;
         }
+        // 根目录可达性异常：退避重探，连续超限后停止并通知渲染层（OPT-16）
+        let root_err: Option<String> = match tokio::fs::metadata(io_path(Path::new(&root))).await {
+            Ok(meta) if meta.is_dir() => None,
+            Ok(_) => Some("模型库路径不是目录".to_string()),
+            Err(err) => Some(err.to_string()),
+        };
+        if let Some(reason) = root_err {
+            error_retries += 1;
+            if error_retries > WATCHER_MAX_ERROR_RETRIES {
+                let _ = crate::events::emit_to_main(
+                    &app,
+                    "models:watcherStopped",
+                    json!({"root": root, "reason": reason}),
+                );
+                return;
+            }
+            let delay = WATCHER_ERROR_RETRY_LADDER_MS[(error_retries - 1).min(3)];
+            let started = Instant::now();
+            while started.elapsed() < Duration::from_millis(delay) {
+                if cancel.is_cancelled() {
+                    return;
+                }
+                tokio::time::sleep(Duration::from_millis(500)).await;
+            }
+            continue;
+        }
+        error_retries = 0;
         let current = collect_snapshot(&root, &excludes).await;
         let changed = {
             let guard = snapshot
@@ -301,9 +338,13 @@ async fn watcher_loop(
             pending.extend(changed);
             prune_descendants(&mut pending);
             pending.sort();
+            idle_rounds = 0;
             if deadline.is_none() {
-                deadline = Some(Instant::now() + Duration::from_millis(300));
+                deadline =
+                    Some(Instant::now() + Duration::from_millis(WATCHER_BROADCAST_DEBOUNCE_MS));
             }
+        } else if deadline.is_none() {
+            idle_rounds += 1;
         }
     }
 }
@@ -312,6 +353,43 @@ async fn watcher_loop(
 
 const AUTO_BACKUP_KEEP: usize = 5;
 const AUTO_BACKUP_INTERVAL_MS: u64 = 24 * 60 * 60 * 1000;
+/// 空闲巡检退避阶梯（与旧 watcher-state.js DEFAULT_BACKOFF 一致）。
+const WATCHER_IDLE_BACKOFF_MS: [u64; 4] = [2000, 5000, 10000, 30000];
+/// 变更广播防抖（与旧 watcher-state.js DEFAULT_BROADCAST_DEBOUNCE 一致）。
+const WATCHER_BROADCAST_DEBOUNCE_MS: u64 = 3000;
+/// 监控异常重试阶梯/上限（与旧 watcher-state.js OPT-16 一致）。
+const WATCHER_ERROR_RETRY_LADDER_MS: [u64; 4] = [30000, 60000, 120000, 300000];
+const WATCHER_MAX_ERROR_RETRIES: usize = 5;
+
+/// 启动元数据落盘失败事件广播（models:storeError）：
+/// Electron 在异步落盘失败时跨窗口通知渲染层；Tauri 保存失败会记录在
+/// MetaStore 的持久化状态中，这里统一轮询新错误并推送，恢复后复位。
+pub fn schedule_store_error_watch(app: AppHandle) {
+    tauri::async_runtime::spawn(async move {
+        let mut last_seen: u64 = 0;
+        loop {
+            tokio::time::sleep(Duration::from_millis(800)).await;
+            let (at, message) = {
+                let state = app.state::<AppState>();
+                let meta = state.meta.lock().await;
+                let status = meta.persistence_status();
+                (status.last_error_at, status.last_error_message)
+            };
+            if at == 0 {
+                last_seen = 0;
+                continue;
+            }
+            if at > last_seen && !message.is_empty() {
+                last_seen = at;
+                let _ = crate::events::emit_to_main(
+                    &app,
+                    "models:storeError",
+                    json!({ "message": message }),
+                );
+            }
+        }
+    });
+}
 
 fn now_ms() -> u64 {
     SystemTime::now()
@@ -539,14 +617,33 @@ pub fn spawn_hash_warmup(app: AppHandle, models: Vec<Value>, mode: &str, concurr
         if needed.is_empty() {
             return;
         }
+        // 进行中去重：loadStore/openLibrary/scan 可能连续触发预热，同一模型同轮
+        // 只允许一个任务读盘计算，避免重复 SHA256 IO 与重复落盘。
+        let selected: Vec<(String, f64, u64)> = {
+            let state = app.state::<AppState>();
+            let mut inflight = state
+                .warmup_inflight
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            let mut selected = Vec::new();
+            for item in needed {
+                if inflight.insert(item.0.clone()) {
+                    selected.push(item);
+                }
+            }
+            selected
+        };
+        if selected.is_empty() {
+            return;
+        }
         let limit = if concurrency <= 0 {
             1usize
         } else {
             concurrency.clamp(1, 4) as usize
         };
-        let total = needed.len();
+        let total = selected.len();
         let mut done = 0usize;
-        for chunk in needed.chunks(limit) {
+        for chunk in selected.chunks(limit) {
             let mut set: tokio::task::JoinSet<(String, f64, String)> = tokio::task::JoinSet::new();
             for (id, mtime, _) in chunk {
                 let id_owned = id.clone();
@@ -563,17 +660,36 @@ pub fn spawn_hash_warmup(app: AppHandle, models: Vec<Value>, mode: &str, concurr
                     continue;
                 };
                 if hash.is_empty() {
+                    let state = app.state::<AppState>();
+                    state
+                        .warmup_inflight
+                        .lock()
+                        .unwrap_or_else(|poisoned| poisoned.into_inner())
+                        .remove(&id);
                     continue;
                 }
                 {
+                    let state = app.state::<AppState>();
                     let mut meta = state.meta.lock().await;
-                    if let Some(existing) = meta.get_model_meta(&id) {
-                        let mut next = existing.as_object().cloned().unwrap_or_default();
-                        next.insert("hash".into(), json!(hash));
-                        next.insert("hashMtime".into(), json!(mtime));
-                        meta.set_model_meta(&id, &Value::Object(next));
+                    // 未标注模型同样需要落缓存（此前仅更新已有元数据条目，
+                    // 导致全库多数模型预热后哈希永远不落盘）
+                    let mut next = meta
+                        .get_model_meta(&id)
+                        .and_then(|existing| existing.as_object().cloned())
+                        .unwrap_or_default();
+                    next.insert("hash".into(), json!(hash));
+                    next.insert("hashMtime".into(), json!(mtime));
+                    if meta.set_model_meta(&id, &Value::Object(next)).is_some() {
                         meta.save_delta_now().await;
                     }
+                }
+                {
+                    let state = app.state::<AppState>();
+                    state
+                        .warmup_inflight
+                        .lock()
+                        .unwrap_or_else(|poisoned| poisoned.into_inner())
+                        .remove(&id);
                 }
                 done += 1;
                 let _ = crate::events::emit_to_main(

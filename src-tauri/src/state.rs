@@ -334,6 +334,8 @@ pub struct AppState {
     pub popup_target: Mutex<Option<String>>,
     /// 目录监控运行时（autoRescan 轮询）。
     pub watcher: crate::tasks::WatcherRuntime,
+    /// 后台哈希预热进行中的模型 id 集合（避免重复读盘/重复落盘）。
+    pub warmup_inflight: Mutex<std::collections::HashSet<String>>,
     /// 启动时刻（epoch ms）。
     pub started_at_ms: u64,
 }
@@ -358,6 +360,7 @@ impl Default for AppState {
             update: Mutex::new(UpdateState::default()),
             popup_target: Mutex::new(None),
             watcher: crate::tasks::WatcherRuntime::default(),
+            warmup_inflight: Mutex::new(std::collections::HashSet::new()),
             started_at_ms,
         }
     }

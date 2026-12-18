@@ -337,7 +337,7 @@ where
     let mut planned: Vec<PlannedItem> = Vec::new();
     let mut total_bytes = 0u64;
     let aborted = || cancel.map(|flag| flag.is_cancelled()).unwrap_or(false);
-    let mut report = |done: usize, bytes: u64, total_bytes_now: u64, on_progress: &mut F| {
+    let report = |done: usize, bytes: u64, total_bytes_now: u64, on_progress: &mut F| {
         on_progress(TransferProgress {
             done,
             total: ids.len(),

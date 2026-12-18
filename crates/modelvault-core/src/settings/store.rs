@@ -52,8 +52,10 @@ impl SettingsService {
             }
         }
         if raw_global.is_none() && !global_corrupt {
-            // 旧版全局 store.json 内嵌 settings 迁移
-            if let Ok(Some(legacy)) = read_json_object(&crate::paths::legacy_store_file()).await {
+            // 旧版全局 store.json 内嵌 settings 迁移（读取指定 userData 目录，
+            // 而不是固定全局路径，保证测试/自定义数据目录与生产语义一致）
+            let legacy_path = user_data.join(crate::paths::LEGACY_STORE_FILE);
+            if let Ok(Some(legacy)) = read_json_object(&legacy_path).await {
                 if let Some(settings) = legacy.get("settings").and_then(|v| v.as_object()) {
                     if settings
                         .get("modelsFolder")
