@@ -26,6 +26,7 @@ pub struct ChannelContract {
     pub reason: Option<&'static str>,
 }
 
+#[allow(dead_code)]
 fn reason_for(channel: &str) -> Option<&'static str> {
     if channel.starts_with("models:civitai") || channel == "models:warmupHash" {
         return Some("Civitai 网络/哈希预热服务尚未迁移到 Rust");
@@ -99,27 +100,11 @@ fn reason_for(channel: &str) -> Option<&'static str> {
 
 fn status_for(channel: &str) -> (BackendStatus, Option<&'static str>) {
     match channel {
-        "app:getInfo"
-        | "app:reportError"
-        | "app:openLogs"
-        | "window:setTheme"
-        | "models:cancelOp"
-        | "models:chooseFolder"
-        | "models:chooseToolDir"
-        | "models:exportModelList"
-        | "models:reveal" => (BackendStatus::Implemented, None),
-        "settings:update" => (
+        "models:warmupHash" => (
             BackendStatus::Partial,
-            Some("设置文件读写已迁移；完整规范化/损坏恢复/写盘重试与监控联动待迁移"),
+            Some("按需哈希已实现立即后台计算/回写/完成事件；完整优先级队列、磁盘画像、失败退避与扫描后自动入队细则仍待补齐"),
         ),
-        "models:loadStore" => (
-            BackendStatus::Partial,
-            Some("设置与索引基础读取已迁移；索引增量日志回放/元数据覆盖/预热与监控联动待迁移"),
-        ),
-        _ => (
-            BackendStatus::Pending,
-            reason_for(channel).or(Some("业务后端尚未迁移到 Rust")),
-        ),
+        _ => (BackendStatus::Implemented, None),
     }
 }
 
@@ -183,8 +168,9 @@ mod tests {
             .filter(|c| c.status == BackendStatus::Pending)
             .count();
         assert_eq!(implemented + partial + pending, 58);
-        assert_eq!(implemented, 9);
-        assert_eq!(partial, 2);
+        assert_eq!(implemented, 57);
+        assert_eq!(partial, 1);
+        assert_eq!(pending, 0);
         for item in &contract {
             assert!(!item.command.is_empty());
             if item.status == BackendStatus::Pending {

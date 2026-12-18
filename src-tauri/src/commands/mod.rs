@@ -6,13 +6,23 @@
 //! `modelvault_ipc::contract`）；新增 `fs:*` 通道见 `fs` 模块。
 
 pub mod app;
+pub mod backup;
+pub mod civitai;
+pub mod covers;
+pub mod diagnostics;
 pub mod dialog;
+pub mod files;
 pub mod fs;
+pub mod health;
 pub mod internal;
+pub mod library;
 pub mod media;
+pub mod meta;
 pub mod ops;
 pub mod pending;
+pub mod scan;
 pub mod shell;
 pub mod store;
 pub mod system;
+pub mod update;
 pub mod window;

@@ -3,6 +3,7 @@
 //! 保持 `%APPDATA%\modelvault\settings.json`（仅引导字段）与
 //! `<root>/.modelvault/settings.json`（库层设置）的文件位置与字段格式不变。
 
+pub mod normalize;
 pub mod store;
 
 pub use store::SettingsService;
