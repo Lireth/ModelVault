@@ -8,13 +8,36 @@ publish = false
 
 [dependencies]
 dunce = "1"
+image = { version = "0.25", default-features = false, features = [
+  "bmp",
+  "gif",
+  "jpeg",
+  "png",
+  "webp",
+] }
+reqwest = { version = "0.13", default-features = false, features = [
+  "charset",
+  "cookies",
+  "http2",
+  "native-tls",
+  "socks",
+  "stream",
+  "system-proxy",
+] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+sha2 = "0.11"
 tokio = { version = "1", features = [
   "fs",
   "io-util",
   "macros",
+  "net",
   "rt",
+  "rt-multi-thread",
   "sync",
   "time",
 ] }
+url = "2"
+
+[dev-dependencies]
+tempfile = "3"

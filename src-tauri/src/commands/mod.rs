@@ -9,6 +9,7 @@ pub mod app;
 pub mod dialog;
 pub mod fs;
 pub mod internal;
+pub mod media;
 pub mod ops;
 pub mod pending;
 pub mod shell;

@@ -10,6 +10,7 @@ import {
 } from '../../store/appStore'
 import { useEscStack } from '../../composables/useEscStack'
 import { MAX_IMPORT_IMAGES } from '../../../../shared/app-enums'
+import { toCivImageUrl } from '../../../../shared/image-url'
 
 /**
  * Civitai 在线识别面板（详情页）：
@@ -74,16 +75,16 @@ const selectedCount = computed(() => selectedUrls.size)
 
 /**
  * 示例图缩略地址：渲染进程不直连 Civitai CDN（受 CSP/代理/反爬影响易失败），
- * 统一经主进程 civimg:// 代理协议加载（civimg://remote/<encodeURIComponent(url)>，
- * 主进程强制 https + CDN 域名白名单校验）
+ * 统一经受控代理协议加载（Electron 为 civimg://，Tauri 为 WebView2 自定义协议
+ * 映射地址，由 shared/image-url.js 单一实现；协议层强制 https + CDN 白名单）
  */
 function thumbSrc(url) {
-  return `civimg://remote/${encodeURIComponent(url)}`
+  return toCivImageUrl(url)
 }
 
 /** 示例视频播放地址（同一受控代理；视频走 Range 流式透传） */
 function videoSrc(url) {
-  return `civimg://remote/${encodeURIComponent(url)}`
+  return toCivImageUrl(url)
 }
 
 function openVideo(video) {
