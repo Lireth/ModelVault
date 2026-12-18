@@ -275,7 +275,7 @@ pub fn on_setup(app: &mut tauri::App) -> tauri::Result<()> {
         .browser_accelerator_keys(false)
         .zoom_hotkeys_enabled(false)
         // 发布版不启用 DevTools；开发期通过 Rust 快捷键命令显式打开
-        .devtools(cfg!(debug_assertions))
+        .devtools(super::platform::is_dev())
         .background_color(Color(
             initial_colors.0,
             initial_colors.1,
@@ -283,9 +283,12 @@ pub fn on_setup(app: &mut tauri::App) -> tauri::Result<()> {
             255,
         ))
         .on_navigation(move |url| {
-            let allowed = is_allowed_navigation(url.as_str(), cfg!(debug_assertions));
+            let allowed = is_allowed_navigation(url.as_str(), super::platform::is_dev());
             if !allowed {
-                eprintln!("[ModelVault] 已阻止渲染页面的导航请求");
+                eprintln!(
+                    "[ModelVault] 已阻止渲染页面的导航请求: {}",
+                    super::platform::security::sanitize_log_text(url.as_str())
+                );
             }
             allowed
         })
@@ -394,36 +397,7 @@ pub fn on_window_event(window: &tauri::Window, event: &WindowEvent) {
             }
         }
         WindowEvent::CloseRequested { .. } => {
-            if let Some(webview_window) = window.app_handle().get_webview_window("main") {
-                let maximized = webview_window.is_maximized().unwrap_or(false);
-                if !maximized
-                    && !webview_window.is_fullscreen().unwrap_or(false)
-                    && !webview_window.is_minimized().unwrap_or(false)
-                {
-                    update_tracked_bounds(&webview_window);
-                }
-                let state = WINDOW_TRACKER
-                    .lock()
-                    .ok()
-                    .and_then(|guard| guard.clone())
-                    .or_else(|| {
-                        current_logical_geometry(&webview_window).map(|(x, y, width, height)| {
-                            WindowState {
-                                x,
-                                y,
-                                width,
-                                height,
-                                maximized: false,
-                            }
-                        })
-                    });
-                if let Some(mut state) = state {
-                    state.maximized = maximized;
-                    if let Err(err) = save_window_state_at(&window_state_file(), &state) {
-                        eprintln!("[ModelVault] 窗口状态保存失败: {err}");
-                    }
-                }
-            }
+            persist_window_state(window.app_handle());
         }
         WindowEvent::ThemeChanged(_) => {
             // 系统主题变化时前端 matchMedia 会重新应用主题；此处保持背景色同步兜底
@@ -437,6 +411,39 @@ pub fn on_window_event(window: &tauri::Window, event: &WindowEvent) {
             }
         }
         _ => {}
+    }
+}
+
+/// 持久化当前主窗口状态（关窗与退出落盘路径共用）。
+pub fn persist_window_state(app: &AppHandle) {
+    let Some(webview_window) = app.get_webview_window("main") else {
+        return;
+    };
+    let maximized = webview_window.is_maximized().unwrap_or(false);
+    if !maximized
+        && !webview_window.is_fullscreen().unwrap_or(false)
+        && !webview_window.is_minimized().unwrap_or(false)
+    {
+        update_tracked_bounds(&webview_window);
+    }
+    let state = WINDOW_TRACKER
+        .lock()
+        .ok()
+        .and_then(|guard| guard.clone())
+        .or_else(|| {
+            current_logical_geometry(&webview_window).map(|(x, y, width, height)| WindowState {
+                x,
+                y,
+                width,
+                height,
+                maximized: false,
+            })
+        });
+    if let Some(mut state) = state {
+        state.maximized = maximized;
+        if let Err(err) = save_window_state_at(&window_state_file(), &state) {
+            eprintln!("[ModelVault] 窗口状态保存失败: {err}");
+        }
     }
 }
 

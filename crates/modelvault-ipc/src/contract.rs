@@ -98,14 +98,8 @@ fn reason_for(channel: &str) -> Option<&'static str> {
     None
 }
 
-fn status_for(channel: &str) -> (BackendStatus, Option<&'static str>) {
-    match channel {
-        "models:warmupHash" => (
-            BackendStatus::Partial,
-            Some("按需哈希已实现立即后台计算/回写/完成事件；完整优先级队列、磁盘画像、失败退避与扫描后自动入队细则仍待补齐"),
-        ),
-        _ => (BackendStatus::Implemented, None),
-    }
+fn status_for(_channel: &str) -> (BackendStatus, Option<&'static str>) {
+    (BackendStatus::Implemented, None)
 }
 
 /// 58 个旧通道的迁移契约清单（与 `CHANNEL_COMMANDS` 一一对应）。
@@ -168,8 +162,8 @@ mod tests {
             .filter(|c| c.status == BackendStatus::Pending)
             .count();
         assert_eq!(implemented + partial + pending, 58);
-        assert_eq!(implemented, 57);
-        assert_eq!(partial, 1);
+        assert_eq!(implemented, 58);
+        assert_eq!(partial, 0);
         assert_eq!(pending, 0);
         for item in &contract {
             assert!(!item.command.is_empty());

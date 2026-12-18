@@ -86,26 +86,6 @@ impl ZipWriter {
         Ok((local_offset, encoded.len() as u16))
     }
 
-    fn finish_entry(
-        &mut self,
-        name: &str,
-        method: u16,
-        comp_size: u64,
-        uncomp_size: u64,
-        crc32: u32,
-    ) -> Result<(), String> {
-        self.records.push(CentralRecord {
-            name: name.to_string(),
-            method,
-            flags: 0,
-            crc32,
-            comp_size,
-            uncomp_size,
-            local_offset: self.offset.saturating_sub(comp_size),
-        });
-        Ok(())
-    }
-
     /// 写入字节条目。
     pub fn add_bytes(&mut self, name: &str, data: &[u8], compress: bool) -> Result<(), String> {
         if data.len() > u32::MAX as usize {

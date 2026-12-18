@@ -1,14 +1,14 @@
 //! 备份与恢复旧通道：`models:exportBackup` / `models:importBackup`。
 
-use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 use tauri::{AppHandle, Manager, WebviewWindow};
 
 use modelvault_core::backup::{
-    build_backup_parts, check_backup_file_size, compact_json, has_library_data,
-    read_backup_entries_limited, read_manifest_from_zip, restore_library, restore_partial_library,
-    restore_settings_only, write_backup_zip,
+    build_backup_parts, check_backup_file_size, has_library_data, read_backup_entries_limited,
+    read_manifest_from_zip, restore_library, restore_partial_library,
+    write_backup_zip_with_progress,
 };
 use modelvault_core::settings::normalize::normalize_library_settings;
 use modelvault_core::settings::store::SettingsService;
@@ -52,6 +52,28 @@ fn utc_date() -> String {
 
 fn emit_backup_progress(app: &AppHandle, payload: Value) {
     let _ = events::emit_to_main(app, "models:backupProgress", payload);
+}
+
+/// 恢复进度收尾守卫：开始帧由调用方发出，Drop 时统一广播结束帧
+/// （对齐旧 backup-restore.js：成败/取消均收尾，渲染层浮条据此隐藏）。
+struct RestoreProgressGuard {
+    app: AppHandle,
+}
+
+impl RestoreProgressGuard {
+    fn start(app: &AppHandle, total: usize) -> Self {
+        emit_backup_progress(app, json!({"stage": "restore", "done": 0, "total": total}));
+        Self { app: app.clone() }
+    }
+}
+
+impl Drop for RestoreProgressGuard {
+    fn drop(&mut self) {
+        emit_backup_progress(
+            &self.app,
+            json!({"stage": "restore", "done": 0, "total": 0, "finished": true}),
+        );
+    }
 }
 
 /// `models:exportBackup`
@@ -136,7 +158,20 @@ pub async fn models_export_backup(
             let mode = parts.mode.clone();
             let partial = parts.partial;
             let library = !parts.store_text.is_empty();
-            match write_backup_zip(&target, &parts).await {
+            // 条目级进度：200ms 节流（首帧/结束帧必达），与旧实现同一口径
+            let app_for_progress = ctx.app.clone();
+            let mut last_emit = Instant::now() - Duration::from_millis(200);
+            match write_backup_zip_with_progress(&target, &parts, |done, total| {
+                if last_emit.elapsed() >= Duration::from_millis(200) || done >= total {
+                    last_emit = Instant::now();
+                    emit_backup_progress(
+                        &app_for_progress,
+                        json!({"stage": "export", "done": done, "total": total}),
+                    );
+                }
+            })
+            .await
+            {
                 Ok(size_bytes) => {
                     emit_backup_progress(
                         &ctx.app,
@@ -254,6 +289,7 @@ pub async fn models_import_backup(
                         "partial": true,
                     }));
                 };
+                let _restore_progress = RestoreProgressGuard::start(&ctx.app, 0);
                 let mut meta = state.meta.lock().await;
                 match restore_partial_library(&root, &file_path, &manifest, &mut meta).await {
                     Ok(library_restored) => {
@@ -336,6 +372,12 @@ pub async fn models_import_backup(
                             .eq_ignore_ascii_case(&root.to_string_lossy())
                     })
                     .unwrap_or(false);
+                let restore_covers = manifest
+                    .get("library")
+                    .and_then(|library| library.get("covers"))
+                    .and_then(|v| v.as_u64())
+                    .unwrap_or(0) as usize;
+                let _restore_progress = RestoreProgressGuard::start(&ctx.app, restore_covers);
                 let result = if is_active {
                     let mut meta = state.meta.lock().await;
                     restore_library(&root, &file_path, restore_settings, &mut meta).await
@@ -380,50 +422,62 @@ pub async fn models_import_backup(
                     }
                 }
             } else {
-                // 仅设置备份
-                let settings_payload = match read_backup_entries_limited(&file_path, true) {
-                    Ok(entries) => entries
-                        .into_iter()
-                        .find(|(name, _)| name == "settings.json")
-                        .and_then(|(_, bytes)| serde_json::from_slice::<Value>(&bytes).ok()),
-                    Err(message) => {
-                        return ApiResult::ok(json!({
-                            "error": format!("备份文件解压失败: {message}"),
-                            "settingsRestored": false,
-                        }));
-                    }
-                };
-                if manifest.get("settings").and_then(|v| v.as_bool()) == Some(true) {
-                    if let Some(payload) = settings_payload {
-                        let normalized =
-                            Value::Object(normalize_library_settings(&payload));
-                        if let Some(root) = state.current_root() {
-                            let Some(_guard) = state
-                                .maintenance
-                                .try_acquire("restore", Some(&root.to_string_lossy()))
-                            else {
+                // 仅设置备份（含旧格式 settings-only）：损坏设置必须显式报错而非静默未恢复
+                let manifest_has_settings =
+                    manifest.get("settings").and_then(|v| v.as_bool()) == Some(true);
+                let settings_payload = if manifest_has_settings {
+                    let entries = match read_backup_entries_limited(&file_path, true) {
+                        Ok(entries) => entries,
+                        Err(message) => {
+                            return ApiResult::ok(json!({
+                                "error": format!("备份文件解压失败: {message}"),
+                                "settingsRestored": false,
+                            }));
+                        }
+                    };
+                    match entries.into_iter().find(|(name, _)| name == "settings.json") {
+                        Some((_, bytes)) => match serde_json::from_slice::<Value>(&bytes) {
+                            Ok(payload) => Some(payload),
+                            Err(err) => {
                                 return ApiResult::ok(json!({
-                                    "error": state.maintenance.busy_message(),
-                                    "settingsRestored": false,
-                                }));
-                            };
-                            if let Err(err) =
-                                SettingsService::save_library_settings(&root, &normalized).await
-                            {
-                                return ApiResult::ok(json!({
-                                    "error": format!("库设置恢复失败: {}", err.message),
+                                    "error": format!("备份中的设置数据损坏: {err}"),
                                     "settingsRestored": false,
                                 }));
                             }
-                            println!(
-                                "[ModelVault] 备份中的库设置已写入当前模型库: {}",
-                                root.display()
-                            );
-                            return ApiResult::ok(json!({"settingsRestored": true}));
-                        }
+                        },
+                        None => None,
                     }
+                } else {
+                    None
+                };
+                if let Some(payload) = settings_payload {
+                    let normalized = Value::Object(normalize_library_settings(&payload));
+                    if let Some(root) = state.current_root() {
+                        let Some(_guard) = state
+                            .maintenance
+                            .try_acquire("restore", Some(&root.to_string_lossy()))
+                        else {
+                            return ApiResult::ok(json!({
+                                "error": state.maintenance.busy_message(),
+                                "settingsRestored": false,
+                            }));
+                        };
+                        if let Err(err) =
+                            SettingsService::save_library_settings(&root, &normalized).await
+                        {
+                            return ApiResult::ok(json!({
+                                "error": format!("库设置恢复失败: {}", err.message),
+                                "settingsRestored": false,
+                            }));
+                        }
+                        println!(
+                            "[ModelVault] 备份中的库设置已写入当前模型库: {}",
+                            root.display()
+                        );
+                        return ApiResult::ok(json!({"settingsRestored": true}));
+                    }
+                    println!("[ModelVault] 备份含库设置但当前无激活模型库，设置未恢复");
                 }
-                let _ = (compact_json, restore_settings_only, Path::new(""), PathBuf::new());
                 ApiResult::ok(json!({"settingsRestored": false}))
             }
         },

@@ -358,6 +358,7 @@ export type LegacyResult<K extends LegacyChannel> = IpcResult<
 export interface LegacyEventPayloads {
   'app:updateProgress': { received: number; total: number }
   'app:updateAvailable': {
+    hasUpdate?: boolean
     current: string
     latest: string
     releaseUrl?: string

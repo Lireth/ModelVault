@@ -7,6 +7,10 @@ import vue from '@vitejs/plugin-vue'
 //   vue 插件编译 SFC 与 jsdom 提供的 DOM；
 // Electron API 经 tests/setup.js 统一 mock，无需启动 Electron 运行时
 export default defineConfig({
+  // 显式锁定项目根目录：根目录 vite.config.mjs（Tauri 渲染层构建）的 root 指向
+  // src/renderer，未显式声明测试 root 时会被 Vite 8 / Vitest 5 误合并导致套件初始化失败。
+  // 注意：Windows 盘符大小写一致性由 scripts/run-vitest.mjs 统一 cwd 处理。
+  root: '.',
   plugins: [vue()],
   test: {
     environment: 'node',

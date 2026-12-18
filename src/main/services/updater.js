@@ -252,6 +252,7 @@ export async function runStartupUpdateCheck(settings, check, notify) {
   const result = await check()
   if (!result || result.error || result.hasUpdate !== true) return false
   notify({
+    hasUpdate: true,
     current: result.current,
     latest: result.latest,
     releaseUrl: result.releaseUrl || '',

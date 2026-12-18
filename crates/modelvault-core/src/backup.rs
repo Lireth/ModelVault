@@ -360,6 +360,21 @@ pub async fn build_backup_parts(
 
 /// 将备份部件写入 zip（先写临时文件再原子替换目标）。
 pub async fn write_backup_zip(target: &Path, parts: &BackupParts) -> Result<u64, String> {
+    write_backup_zip_with_progress(target, parts, |_, _| {}).await
+}
+
+/// 写入备份 zip 并逐条目回报进度（对齐旧 `writeBackupZipToFile({ onProgress })`：
+/// total = 设置 + store（存在时）+ 封面数 + manifest）。
+pub async fn write_backup_zip_with_progress<F>(
+    target: &Path,
+    parts: &BackupParts,
+    mut on_progress: F,
+) -> Result<u64, String>
+where
+    F: FnMut(usize, usize),
+{
+    let total = 2 + usize::from(!parts.store_text.is_empty()) + parts.covers.len();
+    let mut done = 0usize;
     let tmp = PathBuf::from(format!(
         "{}.{}.{}.tmp",
         target.to_string_lossy(),
@@ -369,17 +384,25 @@ pub async fn write_backup_zip(target: &Path, parts: &BackupParts) -> Result<u64,
     let result = (|| -> Result<(), String> {
         let mut writer = ZipWriter::new(&tmp)?;
         writer.add_bytes("settings.json", parts.settings_text.as_bytes(), true)?;
+        done += 1;
+        on_progress(done, total);
         if !parts.store_text.is_empty() {
             writer.add_bytes(
                 &format!("{LIB_PREFIX}{DATA_FILE}"),
                 parts.store_text.as_bytes(),
                 true,
             )?;
+            done += 1;
+            on_progress(done, total);
         }
         for (name, path) in &parts.covers {
             writer.add_file(&format!("{LIB_COVERS_PREFIX}{name}"), path, false)?;
+            done += 1;
+            on_progress(done, total);
         }
         writer.add_bytes("manifest.json", parts.manifest_text.as_bytes(), true)?;
+        done += 1;
+        on_progress(done, total);
         writer.finish()?;
         Ok(())
     })();

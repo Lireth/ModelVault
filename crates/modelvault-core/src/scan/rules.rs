@@ -84,31 +84,6 @@ pub fn folder_type_of(lower_segments: &[String]) -> String {
     String::new()
 }
 
-fn find_word_boundary_pattern(lower: &str, needle: &str) -> bool {
-    let mut start = 0usize;
-    while let Some(idx) = lower[start..].find(needle) {
-        let abs = start + idx;
-        let before_ok = abs == 0
-            || lower[..abs]
-                .chars()
-                .next_back()
-                .map(|c| !c.is_ascii_alphanumeric() && c != '_')
-                .unwrap_or(true);
-        let after = abs + needle.len();
-        let after_ok = after >= lower.len()
-            || lower[after..]
-                .chars()
-                .next()
-                .map(|c| !c.is_ascii_alphanumeric() && c != '_')
-                .unwrap_or(true);
-        if before_ok && after_ok {
-            return true;
-        }
-        start = abs + needle.len();
-    }
-    false
-}
-
 fn has_sep_before(lower: &str, needle: &str, sep_ok: bool) -> bool {
     let mut start = 0usize;
     while let Some(idx) = lower[start..].find(needle) {

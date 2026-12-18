@@ -15,6 +15,62 @@ use crate::store::{DATA_DIR, DATA_FILE, JOURNAL_DIR};
 
 pub const PRECHECK_SPACE_RESERVE_BYTES: u64 = 64 * 1024 * 1024;
 
+/// copy 模式文件级并发（对齐旧 `TRANSFER_COPY_CONCURRENCY`）；move 保持串行语义。
+const TRANSFER_COPY_CONCURRENCY: usize = 3;
+
+/// 单模型跨库文件传输（模型本体 + sidecar）。
+async fn transfer_one_model_file(
+    id: String,
+    target_path: String,
+    current_root: PathBuf,
+    target_root: String,
+    mode: String,
+) -> Result<(), String> {
+    let source_path = Path::new(&id);
+    let target_file = Path::new(&target_path);
+    if let Some(parent) = target_file.parent() {
+        tokio::fs::create_dir_all(io_path(parent))
+            .await
+            .map_err(|err| err.to_string())?;
+    }
+    if mode == "move" {
+        move_file_transfer(source_path, target_file).await?;
+    } else {
+        tokio::fs::copy(io_path(source_path), io_path(target_file))
+            .await
+            .map_err(|err| err.to_string())?;
+    }
+    // sidecar 搬运（存在才传；失败不影响模型本体）
+    let snapshot = stat_sidecar_set(&id, None).await;
+    let target_root_path = Path::new(&target_root);
+    let current_root_path = Path::new(&current_root);
+    for (sidecar, stat) in snapshot.files.iter().zip(snapshot.stats.iter()) {
+        if stat.is_none() {
+            continue;
+        }
+        let sidecar_text = sidecar.to_string_lossy().into_owned();
+        let Some(rel) = crate::store::to_rel_key(current_root_path, &sidecar_text) else {
+            continue;
+        };
+        let dest = join_rel(target_root_path, &rel);
+        if let Some(parent) = dest.parent() {
+            let _ = tokio::fs::create_dir_all(io_path(parent)).await;
+        }
+        let sidecar_result = if mode == "move" {
+            move_file_transfer(sidecar, &dest).await
+        } else {
+            copy_if_missing(sidecar, &dest).await.map(|_| ())
+        };
+        if let Err(err) = sidecar_result {
+            eprintln!(
+                "[ModelVault] sidecar 跨库传输失败（不影响模型）: {} {err}",
+                sidecar.display()
+            );
+        }
+    }
+    Ok(())
+}
+
 #[derive(Debug, Clone)]
 pub struct TransferProgress {
     pub done: usize,
@@ -82,7 +138,6 @@ async fn has_pending_journal(target_root: &Path) -> bool {
 struct TransferGuard {
     current_root: PathBuf,
     source_real: PathBuf,
-    source_real_text: String,
     transfer_mode: String,
 }
 
@@ -132,11 +187,10 @@ async fn validate_transfer_request(
             "目标库有未完成的同步（上次会话异常退出），请先打开一次该模型库再试".to_string(),
         );
     }
-    let source_real_text = source_real.to_string_lossy().into_owned();
+    let _ = &source_real;
     Ok(TransferGuard {
         current_root: current_root.to_path_buf(),
         source_real,
-        source_real_text,
         transfer_mode,
     })
 }
@@ -333,11 +387,12 @@ where
         meta: Option<Value>,
         target_path: String,
         rel_key: String,
+        size: u64,
     }
     let mut planned: Vec<PlannedItem> = Vec::new();
     let mut total_bytes = 0u64;
     let aborted = || cancel.map(|flag| flag.is_cancelled()).unwrap_or(false);
-    let mut report = |done: usize, bytes: u64, total_bytes_now: u64, on_progress: &mut F| {
+    let report = |done: usize, bytes: u64, total_bytes_now: u64, on_progress: &mut F| {
         on_progress(TransferProgress {
             done,
             total: ids.len(),
@@ -367,6 +422,7 @@ where
                         .to_string_lossy()
                         .into_owned(),
                     rel_key,
+                    size,
                 });
             }
         }
@@ -460,77 +516,85 @@ where
         }
     }
 
-    // 逐模型传输文件
+    // 逐模型传输文件：copy 模式有界并发（重叠磁盘等待），move 保持串行语义
     let mut transferred: Vec<usize> = Vec::new();
     let mut rollback_keys: Vec<String> = Vec::new();
     let mut transferred_bytes = 0u64;
     let mut done = failed.len() + skipped.len();
-    for (index, item) in planned.iter().enumerate() {
-        if aborted() {
-            break;
-        }
-        let source_path = Path::new(&item.id);
-        let target_file = Path::new(&item.target_path);
-        let transfer_result: Result<(), String> = async {
-            if let Some(parent) = target_file.parent() {
-                tokio::fs::create_dir_all(io_path(parent))
-                    .await
-                    .map_err(|err| err.to_string())?;
+    if guard.transfer_mode == "move" {
+        for (index, item) in planned.iter().enumerate() {
+            if aborted() {
+                break;
             }
-            if guard.transfer_mode == "move" {
-                move_file_transfer(source_path, target_file).await?;
-            } else {
-                tokio::fs::copy(io_path(source_path), io_path(target_file))
-                    .await
-                    .map_err(|err| err.to_string())?;
-            }
-            // sidecar 搬运（存在才传；失败不影响模型本体）
-            let snapshot = stat_sidecar_set(&item.id, None).await;
-            for (sidecar, stat) in snapshot.files.iter().zip(snapshot.stats.iter()) {
-                if stat.is_none() {
-                    continue;
+            let transfer_result = transfer_one_model_file(
+                item.id.clone(),
+                item.target_path.clone(),
+                guard.current_root.clone(),
+                target_path.to_string_lossy().into_owned(),
+                "move".to_string(),
+            )
+            .await;
+            match transfer_result {
+                Ok(()) => {
+                    transferred_bytes += item.size;
+                    transferred.push(index);
                 }
-                let sidecar_text = sidecar.to_string_lossy().into_owned();
-                let Some(rel) = crate::store::to_rel_key(&guard.current_root, &sidecar_text) else {
-                    continue;
-                };
-                let dest = join_rel(target_path, &rel);
-                if let Some(parent) = dest.parent() {
-                    let _ = tokio::fs::create_dir_all(io_path(parent)).await;
-                }
-                let sidecar_result = if guard.transfer_mode == "move" {
-                    move_file_transfer(sidecar, &dest).await
-                } else {
-                    copy_if_missing(sidecar, &dest).await.map(|_| ())
-                };
-                if let Err(err) = sidecar_result {
-                    eprintln!(
-                        "[ModelVault] sidecar 跨库传输失败（不影响模型）: {} {err}",
-                        sidecar.display()
-                    );
+                Err(err) => {
+                    failed.push(json!({"id": item.id, "error": format!("文件传输失败: {err}")}));
+                    rollback_keys.push(item.rel_key.clone());
+                    let _ = tokio::fs::remove_file(io_path(Path::new(&item.target_path))).await;
                 }
             }
-            Ok(())
+            done += 1;
+            report(done, transferred_bytes, total_bytes, &mut on_progress);
         }
-        .await;
-        match transfer_result {
-            Ok(()) => {
-                let size = tokio::fs::metadata(io_path(source_path))
-                    .await
-                    .map(|m| m.len())
-                    .unwrap_or(0);
-                transferred_bytes += size;
-                transferred.push(index);
+    } else {
+        use tokio::task::JoinSet;
+        let mut set: JoinSet<(usize, Result<(), String>)> = JoinSet::new();
+        let mut next_index = 0usize;
+        loop {
+            while !aborted() && set.len() < TRANSFER_COPY_CONCURRENCY && next_index < planned.len()
+            {
+                let index = next_index;
+                let item = &planned[index];
+                next_index += 1;
+                let id = item.id.clone();
+                let target_path_for_item = item.target_path.clone();
+                let current_root = guard.current_root.clone();
+                let target_root_text = target_path.to_string_lossy().into_owned();
+                set.spawn(async move {
+                    let result = transfer_one_model_file(
+                        id,
+                        target_path_for_item,
+                        current_root,
+                        target_root_text,
+                        "copy".to_string(),
+                    )
+                    .await;
+                    (index, result)
+                });
             }
-            Err(err) => {
-                failed.push(json!({"id": item.id, "error": format!("文件传输失败: {err}")}));
-                rollback_keys.push(item.rel_key.clone());
-                let _ = tokio::fs::remove_file(io_path(target_file)).await;
+            let Some(joined) = set.join_next().await else {
+                break;
+            };
+            let Ok((index, transfer_result)) = joined else {
+                continue;
+            };
+            let item = &planned[index];
+            match transfer_result {
+                Ok(()) => {
+                    transferred_bytes += item.size;
+                    transferred.push(index);
+                }
+                Err(err) => {
+                    failed.push(json!({"id": item.id, "error": format!("文件传输失败: {err}")}));
+                    rollback_keys.push(item.rel_key.clone());
+                    let _ = tokio::fs::remove_file(io_path(Path::new(&item.target_path))).await;
+                }
             }
+            done += 1;
+            report(done, transferred_bytes, total_bytes, &mut on_progress);
         }
-        done += 1;
-        report(done, transferred_bytes, total_bytes, &mut on_progress);
-        let _ = &guard.source_real_text;
     }
 
     // 取消收尾：未传输项回滚目标元数据

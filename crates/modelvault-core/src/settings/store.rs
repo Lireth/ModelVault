@@ -52,8 +52,10 @@ impl SettingsService {
             }
         }
         if raw_global.is_none() && !global_corrupt {
-            // 旧版全局 store.json 内嵌 settings 迁移
-            if let Ok(Some(legacy)) = read_json_object(&crate::paths::legacy_store_file()).await {
+            // 旧版全局 store.json 内嵌 settings 迁移（读取指定 userData 目录，
+            // 而不是固定全局路径，保证测试/自定义数据目录与生产语义一致）
+            let legacy_path = user_data.join(crate::paths::LEGACY_STORE_FILE);
+            if let Ok(Some(legacy)) = read_json_object(&legacy_path).await {
                 if let Some(settings) = legacy.get("settings").and_then(|v| v.as_object()) {
                     if settings
                         .get("modelsFolder")
@@ -327,10 +329,20 @@ pub fn registered_folders(settings: &Value) -> Vec<String> {
         .get("modelsFolder")
         .and_then(|v| v.as_str())
         .unwrap_or("");
-    if !active.is_empty() && !out.iter().any(|f| f.eq_ignore_ascii_case(active)) {
+    if !active.is_empty() && !is_registered_path(&out, active) {
         out.push(active.to_string());
     }
     out
+}
+
+fn is_registered_path(folders: &[String], dir: &str) -> bool {
+    if dir.is_empty() {
+        return false;
+    }
+    let target = crate::paths::path_key(Path::new(dir));
+    folders
+        .iter()
+        .any(|f| !f.is_empty() && crate::paths::path_key(Path::new(f)) == target)
 }
 
 /// 读取当前库本地索引快照（基础入口；含元数据覆盖/增量的增强版本由
@@ -352,16 +364,20 @@ pub async fn collect_root_statuses(folders: &[String]) -> Vec<Value> {
     statuses
 }
 
-/// 判断目录是否在已登记库列表内（大小写不敏感）。
+/// 判断目录是否在已登记库列表内（规范化后比较：大小写与分隔符不敏感）。
 pub fn is_registered_library(settings: &Value, dir: &str) -> bool {
-    let lower = dir.to_lowercase();
+    if dir.trim().is_empty() {
+        return false;
+    }
+    let target = crate::paths::path_key(Path::new(dir));
     settings
         .get("modelsFolders")
         .and_then(|v| v.as_array())
         .map(|items| {
             items.iter().any(|item| {
                 item.as_str()
-                    .map(|f| f.to_lowercase() == lower)
+                    .filter(|f| !f.trim().is_empty())
+                    .map(|f| crate::paths::path_key(Path::new(f)) == target)
                     .unwrap_or(false)
             })
         })

@@ -146,15 +146,25 @@ impl CivitaiMediaFetcher for LiveCivitaiFetcher {
     }
 }
 
-/// 解析 civimg 请求 URL（`civimg://remote/<encoded>` / `http://civimg.localhost/remote/<encoded>`）。
+/// 解析 civimg 请求 URL：
+/// - `civimg://remote/<encoded>` / `http://civimg.localhost/remote/<encoded>`；
+/// - wry WebView2 自定义协议还原形态：`civimg://localhost/remote/<encoded>`。
 pub fn parse_remote_image_url(raw: &str) -> Option<String> {
     let parsed = url::Url::parse(raw).ok()?;
     let encoded = match parsed.scheme() {
         "civimg" => {
-            if parsed.host_str()? != "remote" {
-                return None;
+            let path = parsed.path().trim_start_matches('/');
+            match parsed.host_str()? {
+                "remote" => path.to_string(),
+                "localhost" => {
+                    if path == "remote" {
+                        String::new()
+                    } else {
+                        path.strip_prefix("remote/")?.to_string()
+                    }
+                }
+                _ => return None,
             }
-            parsed.path().trim_start_matches('/').to_string()
         }
         "http" | "https" => {
             if parsed.host_str()? != "civimg.localhost" {
@@ -717,6 +727,14 @@ mod tests {
         assert_eq!(
             parse_remote_image_url(
                 "http://civimg.localhost/remote/https%3A%2F%2Fimage.civitai.com%2Fa.png"
+            )
+            .as_deref(),
+            Some("https://image.civitai.com/a.png")
+        );
+        // wry WebView2 还原后的自定义协议 URI
+        assert_eq!(
+            parse_remote_image_url(
+                "civimg://localhost/remote/https%3A%2F%2Fimage.civitai.com%2Fa.png"
             )
             .as_deref(),
             Some("https://image.civitai.com/a.png")

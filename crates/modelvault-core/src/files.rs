@@ -8,9 +8,7 @@ use serde_json::{json, Value};
 
 use crate::fs::{CancelFlag, CopyOptions, FileSystemService};
 use crate::paths::io_path;
-use crate::scan::sidecar::{
-    sidecar_base_of, sidecar_files_for, stat_sidecar_set, SIDECAR_PREVIEW_EXTS,
-};
+use crate::scan::sidecar::{sidecar_base_of, sidecar_files_for, stat_sidecar_set};
 use crate::scan::MODEL_EXTENSIONS;
 
 /// 导入时随模型一并搬运的 sidecar 后缀。
@@ -288,7 +286,7 @@ pub async fn import_one_source(
     result
 }
 
-/// 核对命名导入来源：去重 + 仅绝对路径。
+/// 核对命名导入来源：仅绝对路径 + 词法规范化（对齐旧 `path.resolve`）+ 去重。
 pub fn normalize_import_sources(source_paths: &[String]) -> Option<Vec<String>> {
     let mut seen = HashSet::new();
     let mut out = Vec::new();
@@ -297,9 +295,10 @@ pub fn normalize_import_sources(source_paths: &[String]) -> Option<Vec<String>> 
         if !path.is_absolute() {
             continue;
         }
-        let key = raw.to_lowercase();
+        let resolved = crate::paths::normalize_path(path);
+        let key = crate::paths::path_key(&resolved);
         if seen.insert(key) {
-            out.push(raw.clone());
+            out.push(resolved.to_string_lossy().into_owned());
         }
     }
     if out.is_empty() {

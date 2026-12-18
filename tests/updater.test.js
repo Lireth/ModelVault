@@ -294,6 +294,7 @@ describe('runStartupUpdateCheck（启动静默检查决策）', () => {
     )
     expect(ok).toBe(true)
     expect(notify).toHaveBeenCalledWith({
+      hasUpdate: true,
       current: '0.6.0',
       latest: '0.7.0',
       releaseUrl: '',
@@ -349,7 +350,11 @@ describe('scheduleStartupUpdateCheck（延迟调度与广播出口）', () => {
     expect(send).toHaveBeenCalledTimes(1)
     const [channel, payload] = send.mock.calls[0]
     expect(channel).toBe('app:updateAvailable')
-    expect(payload).toMatchObject({ latest: '9.9.9', canDownload: true })
+    expect(payload).toMatchObject({
+      hasUpdate: true,
+      latest: '9.9.9',
+      canDownload: true,
+    })
   })
 
   it('重复调用覆盖未触发的定时器（幂等，仅执行一次）', async () => {

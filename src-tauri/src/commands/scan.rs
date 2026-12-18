@@ -10,8 +10,8 @@ use tauri::{AppHandle, Manager, WebviewWindow};
 use modelvault_core::media::cover::prune_orphan_covers;
 use modelvault_core::media::ThumbService;
 use modelvault_core::scan::{
-    decorate_models, read_library_index, scan_models, slim_models_for_list, update_library_index,
-    write_library_index, IndexUpdate, ScanOptions, ScanProgress, ScanResult,
+    decorate_models, scan_models, slim_models_for_list, update_library_index, write_library_index,
+    IndexUpdate, ScanOptions, ScanProgress, ScanResult,
 };
 use modelvault_core::settings::store::is_registered_library;
 use modelvault_ipc::result::{ApiResult, Canceled, IpcError};
@@ -684,7 +684,7 @@ async fn run_partial_scan(
         .get("hashWarmupConcurrency")
         .and_then(|v| v.as_i64())
         .unwrap_or(0);
-    crate::tasks::spawn_hash_warmup(
+    crate::tasks::spawn_hash_warmup_partial(
         app.clone(),
         decorated.clone(),
         &warmup_mode,

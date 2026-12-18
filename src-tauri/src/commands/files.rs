@@ -1,7 +1,7 @@
 //! 文件操作域旧通道实现：删除/禁用/库内移动/一键整理/发送到工具目录/导入。
 
-use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::path::Path;
+use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
