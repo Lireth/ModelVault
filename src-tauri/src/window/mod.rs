@@ -9,10 +9,9 @@
 //! - 单实例第二实例拉起时恢复/聚焦已有主窗口；
 //! - 窗口级快捷键（F11 全屏 / 开发期 DevTools、重载）由前端捕获后调用 Rust 执行。
 //!
-//! 未迁移项（见最终报告）：Electron `render-process-gone` 自动重载与放弃弹框
-//! 依赖主进程级渲染崩溃事件，Tauri 2 当前未暴露等价 WebView2 进程崩溃回调，
-//! 保留为后续版本补齐项；`window-all-closed` 的 store/index 落盘编排随对应
-//! 业务存储服务迁移一并接入。
+//! 渲染层存活监控由 `tasks::schedule_renderer_watchdog` 承担：渲染层心跳超时后
+//! 自动重载（退避至多 2 次），连续异常弹原生框交由用户选择重载或退出；
+//! 退出落盘编排见 `tasks::flush_before_exit`。
 
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -309,6 +308,11 @@ pub fn on_setup(app: &mut tauri::App) -> tauri::Result<()> {
                 );
             }
             NewWindowResponse::Deny
+        })
+        .on_page_load(|_window, payload| {
+            if matches!(payload.event(), tauri::webview::PageLoadEvent::Finished) {
+                crate::smoke::on_page_loaded(&_window.app_handle().clone());
+            }
         });
 
     if let Some(state) = &saved {
@@ -350,12 +354,12 @@ pub fn on_setup(app: &mut tauri::App) -> tauri::Result<()> {
     // 底色与位置/最大化已就绪后再显示，避免白屏闪烁（等价 Electron ready-to-show）
     let _ = window.show();
     let _ = window.set_focus();
-    println!(
+    crate::logger::info(format!(
         "[ModelVault] 主窗口已创建: label={} theme={} isDev={}",
         window.label(),
         effective,
         super::platform::is_dev()
-    );
+    ));
     Ok(())
 }
 

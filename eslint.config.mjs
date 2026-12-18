@@ -5,21 +5,19 @@ import globals from 'globals'
 
 /**
  * ESLint flat config（D1 代码质量门禁）：
- * - 主进程/preload/tests 为 Node 环境，渲染进程为浏览器环境；
+ * - scripts/tests 为 Node 环境，渲染进程为浏览器环境；
  * - Vue 采用 essential 预设（仅错误防止类规则），风格类约束交给 Prettier；
  * - eslint-config-prettier 关闭与 Prettier 冲突的风格规则。
  */
 export default [
   {
     ignores: [
-      'out/**',
       'dist/**',
       'dist-tauri/**',
       'target/**',
       'src-tauri/**',
       'node_modules/**',
       'image/**',
-      'build/**',
       // 覆盖率报告生成物（istanbul HTML 报告的 prettify/sorter 等脚本）：
       // 生成物不参与 lint，避免 npm run lint 扫描与 --fix 改写
       'coverage/**',
@@ -35,12 +33,7 @@ export default [
     },
   },
   {
-    files: [
-      'src/main/**/*.js',
-      'src/preload/**/*.js',
-      'scripts/**/*.mjs',
-      '*.mjs',
-    ],
+    files: ['scripts/**/*.mjs', '*.mjs'],
     languageOptions: {
       globals: { ...globals.node },
     },
@@ -70,36 +63,8 @@ export default [
     },
   },
   {
-    // 分层依赖方向（主进程）：services 为业务/基础设施层，ipc 为 Electron
-    // 适配层；下层不得反向依赖上层——需要窗口/对话框能力时由 ipc 侧注入或
-    // 经事件回调上抛，避免 services 重新耦合到通道注册与窗口生命周期。
-    files: ['src/main/services/**/*.js'],
-    rules: {
-      'no-restricted-imports': [
-        'error',
-        {
-          patterns: [
-            {
-              group: [
-                '**/ipc/**',
-                '../ipc',
-                '../ipc/*',
-                '../../ipc/*',
-                '../protocol',
-                '../../protocol',
-              ],
-              message:
-                '分层约束：services 不得反向依赖 ipc 适配层或 Electron 协议层，请由 ipc 侧注入依赖、改用回调或 shared 纯函数。',
-            },
-          ],
-        },
-      ],
-    },
-  },
-  {
-    // 共享契约层（src/shared）被主进程/preload/渲染层共同引用，必须保持
-    // 无运行时依赖：仅允许纯 JS 常量、类型与纯函数，不得引入 Electron 或
-    // 任一端实现。
+    // 共享契约层（src/shared）被渲染层与测试共同引用，必须保持无运行时
+    // 第三方依赖：仅允许纯 JS 常量、类型与纯函数，不得引入渲染层实现。
     files: ['src/shared/**/*.js'],
     rules: {
       'no-restricted-imports': [
@@ -107,13 +72,8 @@ export default [
         {
           patterns: [
             {
-              group: [
-                'electron',
-                '../main/**',
-                '../preload/**',
-                '../renderer/**',
-              ],
-              message: '分层约束：shared 为纯契约层，不得依赖任一端实现。',
+              group: ['../renderer/**'],
+              message: '分层约束：shared 为纯契约层，不得依赖渲染层实现。',
             },
           ],
         },

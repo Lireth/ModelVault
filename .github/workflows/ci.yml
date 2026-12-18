@@ -1,24 +1,19 @@
 # ModelVault 持续集成工作流（CI）
 #
 # 触发条件：推送到 main 分支、针对 main 的 PR、每周一定时依赖审计巡检、手动触发
-# 职责：Node 24 单腿全量门禁——依赖安装 → 运行时依赖漏洞审计 → ESLint →
-#   Prettier 格式检查 → 类型检查（shared 契约层 + preload + main + renderer）
-#   → 单元测试（含覆盖率）→ 三端编译 → 编译产物完整性校验 → 启动冒烟
-#   （out/ 与 win-unpacked）→ 覆盖率报告归档。PR 另做依赖差分审查
-#   （dependency-review，含 license 白名单）。CodeQL 静态扫描见独立的
-#   codeql.yml。
+# 职责：Windows 单腿全量门禁——依赖安装 → 运行时依赖漏洞审计 → ESLint →
+#   Prettier 格式检查 → 类型检查（渲染层 + 共享契约层）→ 渲染层单元测试（含覆盖率）
+#   → Rust 工作区测试 → Tauri 2 正式构建（NSIS 安装包 + 便携版 EXE）→
+#   发布产物启动冒烟（首次启动 / 旧版数据兼容 / 异目录运行）→ 覆盖率与产物归档。
+#   PR 另做依赖差分审查（dependency-review，含 license 白名单）。CodeQL 静态扫描见
+#   独立的 codeql.yml。
 # 定时巡检（scheduled-dependency-audit）：门内审计只在 push/PR 时执行，
 #   main 长期无推送时 lockfile 新增披露 CVE 无检测入口——每周一仅跑
 #   lockfile 依赖审计（免安装依赖），不拉起完整门禁。
-# Node 版本说明：engines 声明 >=22.22.2（jsdom 30 强制要求，Node 20 已
-#   EOL）。CI 仅以 Node 24（当前 LTS）执行门禁：此前的 22/24 双腿矩阵中
-#   22 承担全量门禁、24 仅复跑测试，而静态检查/测试/编译产物只依赖源码
-#   与 lock 文件、不随 Node 版本漂移，双跑纯属重复耗时——合并单腿后运行
-#   器时间约减半；22 兼容性由 engines 字段在安装侧约束（npm 版本越界告警）。
-#   O-6 口径统一：release.yml 打包腿同为 Node 24（原「沿用 22」为历史遗留），
-#   验证环境与出货构建环境一致，CI 绿即出货链路环境已逐 PR 验证。
-# 与 release.yml 的分工：本工作流只做质量门禁与目录产物（--dir）启动冒烟，
-#   不生成便携版/安装包、不发布；正式产物由推送 v* 标签触发的 release.yml 负责。
+# Node 版本说明：engines 声明 >=22.22.2（jsdom 要求，Node 20 已 EOL）；
+#   CI 与 release 统一以 Node 24（当前 LTS）执行，验证与出货环境一致。
+# 与 release.yml 的分工：本工作流只做质量门禁、未签名产物构建与启动冒烟，
+#   不发布；正式签名称名产物由推送 v* 标签触发的 release.yml 负责。
 
 name: CI
 
@@ -70,10 +65,9 @@ jobs:
             GPL-3.0-or-later, LGPL-2.1-only, LGPL-2.1-or-later, LGPL-3.0-only,
             LGPL-3.0-or-later
 
-  # 定时依赖审计巡检：--package-lock-only 直接读 lockfile（免安装依赖、
-  # 免拉 Electron 二进制），口径与门内审计一致——运行时依赖 high 及以上
-  # 阻断并注解告警；全树（含 devDependencies）仅输出到 Job Summary 供
-  # 人工评估，不阻断，避免与门内「只审运行时依赖」的降噪口径冲突。
+  # 定时依赖审计巡检：--package-lock-only 直接读 lockfile（免安装依赖），
+  # 口径与门内审计一致——运行时依赖 high 及以上阻断并注解告警；全树
+  # （含 devDependencies）仅输出到 Job Summary 供人工评估，不阻断。
   # .npmrc 指向的镜像不提供 audit 端点，显式使用官方 registry。
   scheduled-dependency-audit:
     name: Scheduled Dependency Audit
@@ -115,19 +109,12 @@ jobs:
           rm -f audit-full.txt
 
   test-and-build:
-    name: Test & Build (Node 24)
-    # 定时触发只做依赖审计巡检，不拉起完整门禁（Windows 全量构建无需为例行
-    # 审计重复执行；push/PR/dispatch 仍走全量）
+    name: Test & Build (Tauri 2 / Windows)
     if: github.event_name != 'schedule'
     runs-on: windows-latest
-    timeout-minutes: 20
-
-    # O2：Electron / electron-builder 二进制镜像经 job 级环境变量注入
-    #（.npmrc 仅保留 registry——镜像键非 npm 项目配置，npm 11+ 会告警；
-    # @electron/get 与 electron-builder 读取同名环境变量，行为等价）
+    timeout-minutes: 45
     env:
-      ELECTRON_MIRROR: https://npmmirror.com/mirrors/electron/
-      ELECTRON_BUILDER_BINARIES_MIRROR: https://npmmirror.com/mirrors/electron-builder-binaries/
+      CARGO_TERM_COLOR: always
 
     steps:
       # ---------- 环境准备 ----------
@@ -141,25 +128,34 @@ jobs:
           node-version: '24'
           cache: npm # 缓存 npm 依赖包
 
-      # 缓存 Electron / electron-builder 二进制（ELECTRON_MIRROR 等环境变量
-      # 指向 npmmirror 镜像，首次下载约 100MB+，缓存后大幅加速）。
-      # 键随 lock 文件变化自动失效。
-      - name: 缓存 Electron 二进制
+      # windows-latest 预装 Rust 工具链；显式收敛到 stable 并确认版本可用
+      - name: 准备 Rust 工具链
+        shell: pwsh
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+          rustc --version
+          cargo --version
+
+      # 缓存 Cargo registry 与 target，键随 Cargo.lock 变化自动失效
+      - name: 缓存 Cargo
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
-            ~\AppData\Local\electron\Cache
-            ~\AppData\Local\electron-builder\Cache
-          key: electron-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: cargo-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: |
+            cargo-${{ runner.os }}-
 
       # ---------- 依赖安装 ----------
 
       - name: 安装依赖
         run: npm ci
 
-      # OP-08 供应链门禁：只审计运行时依赖（vue / fflate），避免 devDependencies
-      # 的噪音；.npmrc 指向的镜像不提供 audit 端点，显式使用官方 registry。
-      # high 及以上漏洞阻断构建，其余等级输出告警供人工评估。
+      # OP-08 供应链门禁：只审计运行时依赖，避免 devDependencies 噪音；
+      # .npmrc 指向的镜像不提供 audit 端点，显式使用官方 registry。
       - name: 运行时依赖漏洞审计
         shell: pwsh
         run: |
@@ -169,71 +165,70 @@ jobs:
             exit 1
           }
 
-      # ---------- 测试与构建 ----------
+      # ---------- 静态检查与测试 ----------
 
-      # D1 代码质量门禁：ESLint（flat config，错误级规则）不通过则终止 CI。
-      # 静态检查只依赖源码，置于慢速测试前快速失败
       - name: ESLint 代码检查
         run: npm run lint
 
-      # 格式门禁：ESLint 已配 eslint-config-prettier 关闭风格类规则，格式
-      # 一致性由 Prettier 单独把关（本地 `npm run format` 修复）
       - name: Prettier 格式检查
         run: npm run format:check
 
-      # O10 渐进式类型门禁：TypeScript checkJs 覆盖 shared 契约层、preload、
-      # main 全层与 renderer 全部 JS（.vue 模板由组件测试覆盖），捕获字段漂移类回归；
-      # strict 渐进收紧，新增文件默认纳入检查范围
-      - name: 类型检查（shared / preload / main / renderer JS）
+      - name: 类型检查（shared / renderer JS）
         run: npm run typecheck
 
-      # 覆盖率统计的 instrumentation 有明显开销，但门禁阈值（见
-      # vitest.config.mjs）随测试执行强制生效，报告归档到运行页面供追溯
-      - name: 运行单元测试（含覆盖率统计）
+      - name: 运行渲染层单元测试（含覆盖率统计）
         run: npm run test:coverage
 
-      # ---------- 编译产物验证 ----------
+      - name: 运行 Rust 工作区测试（core / ipc / desktop）
+        run: cargo test --workspace
 
-      - name: 编译主进程 / preload / 渲染进程
-        run: npm run build
+      # ---------- 生产构建（便携版 + NSIS 安装包） ----------
 
-      - name: 验证编译产物
+      - name: 解析版本号
+        id: ver
         shell: pwsh
         run: |
-          $required = @(
-            "out/main/index.js",
-            "out/preload/index.js",
-            "out/renderer/index.html"
-          )
+          $version = (Get-Content package.json -Raw | ConvertFrom-Json).version
+          "version=$version" >> $env:GITHUB_OUTPUT
+          Write-Host "版本: $version"
 
-          $missing = $required | Where-Object { -not (Test-Path $_) }
-          if ($missing) {
-            Write-Host "::error::编译产物缺失: $($missing -join ', ')"
-            Get-ChildItem out -Recurse -File | ForEach-Object { Write-Host $_.FullName }
+      - name: 构建 Tauri 2 正式产物（便携版 EXE + NSIS 安装包）
+        run: npm run dist
+
+      - name: 校验构建产物
+        shell: pwsh
+        env:
+          VERSION: ${{ steps.ver.outputs.version }}
+        run: |
+          $portable = "dist/$($env:VERSION)/ModelVault-$($env:VERSION).exe"
+          $portableSum = "$portable.sha256"
+          if (-not (Test-Path $portable)) { Write-Host "::error::缺少便携版产物 $portable"; exit 1 }
+          if (-not (Test-Path $portableSum)) { Write-Host "::error::缺少校验和 $portableSum"; exit 1 }
+          $sizeMB = [math]::Round((Get-Item $portable).Length / 1MB, 2)
+          if ((Get-Item $portable).Length -lt 2MB) {
+            Write-Host "::error::便携版体积异常（$sizeMB MB）"
             exit 1
           }
-          Write-Host "编译产物完整: main / preload / renderer 三端入口均存在"
+          $installer = Get-ChildItem "dist/$($env:VERSION)" -Filter "*setup.exe" | Select-Object -First 1
+          if (-not $installer) { Write-Host "::error::缺少 NSIS 安装包"; exit 1 }
+          $expected = (Get-Content $portableSum -Raw).Split(' ')[0].Trim()
+          $actual = (Get-FileHash $portable -Algorithm SHA256).Hash.ToLower()
+          if ($expected -ne $actual) { Write-Host "::error::便携版校验和不匹配"; exit 1 }
+          Write-Host "产物验证通过: 便携版 $sizeMB MB；安装包 $($installer.Name)"
 
-      # ---------- 启动冒烟（V-05） ----------
+      # ---------- 启动冒烟（真实可执行文件） ----------
 
-      # 编译产物冒烟：真实启动 Electron，验证主窗口/生产页面加载/preload+
-      # IPC 往返/自定义图片协议。
-      - name: 启动冒烟（out/ 编译产物）
-        run: npm run smoke
+      - name: 启动冒烟（首次启动）
+        run: node scripts/tauri-smoke.mjs
 
-      # 目录产物冒烟：electron-builder --dir 生成 win-unpacked（asar 路径、
-      # 打包后资源解析与开发态不同），再以真实 exe 走同一套检查。
-      - name: 打包目录产物（不生成安装包）
-        run: npx electron-builder --dir --publish never
+      - name: 启动冒烟（旧版用户数据兼容）
+        run: node scripts/tauri-smoke.mjs --legacy
 
-      - name: 启动冒烟（win-unpacked 打包产物）
-        run: node scripts/smoke.mjs --packaged
+      - name: 启动冒烟（便携版异目录运行）
+        run: node scripts/tauri-smoke.mjs --relocated
 
-      # ---------- 构建产物与覆盖率归档 ----------
+      # ---------- 归档 ----------
 
-      # test:coverage 生成的报告归档到运行页面，便于追溯历史覆盖率变化；
-      # if: always() 使测试失败时报告仍可上传，供排查覆盖率退化；若前置
-      # 步骤失败导致目录不存在，仅告警不阻断 CI
       - name: 上传覆盖率报告
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -243,10 +238,16 @@ jobs:
           if-no-files-found: warn
           retention-days: 14
 
+      - name: 上传发布产物（CI 未签名目录产物）
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ModelVault-${{ steps.ver.outputs.version }}-ci
+          path: dist/${{ steps.ver.outputs.version }}/
+          if-no-files-found: error
+          retention-days: 14
+
       # ---------- 结果通知 ----------
 
-      # 无论成败均写入 Job Summary；失败时额外输出 ::error:: 注解，
-      # 在 Actions 页面与检查结果中高亮显示
       - name: 写入 CI 结果摘要
         if: always()
         shell: pwsh
@@ -254,17 +255,19 @@ jobs:
           ACTOR: ${{ github.actor }}
           SHA: ${{ github.sha }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          VERSION: ${{ steps.ver.outputs.version }}
         run: |
           $url = $env:RUN_URL
           $ok = "${{ job.status }}" -eq "success"
           $result = if ($ok) { "✅ 通过" } else { "❌ 失败" }
           Add-Content $env:GITHUB_STEP_SUMMARY @"
-          ## CI 结果：$result（Node 24）
+          ## CI 结果：$result（Tauri 2 / Windows）
 
+          - 版本：``$env:VERSION``
           - 触发者：``$env:ACTOR``
           - 提交：``$env:SHA``
           - [查看运行日志]($url)
           "@
           if (-not $ok) {
-            Write-Host "::error::CI 失败（分支 ${{ github.ref_name }}，Node 24），请查看日志: $url"
+            Write-Host "::error::CI 失败（分支 ${{ github.ref_name }}），请查看日志: $url"
           }

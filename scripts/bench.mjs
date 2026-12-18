@@ -21,9 +21,9 @@ import process from 'node:process'
 import { createServer } from 'vite'
 
 /**
- * store 模块经 Vite SSR 加载：源码使用无扩展名 import（由 Vite/electron-vite
- * 解析），Node 原生 ESM 无法直接运行；ssrLoadModule 复用与开发态一致的
- * 解析与转换链路，且不启动 Electron。
+ * store 模块经 Vite SSR 加载：源码使用无扩展名 import（由 Vite 解析），
+ * Node 原生 ESM 无法直接运行；ssrLoadModule 复用与开发态一致的解析与
+ * 转换链路，且不启动桌面窗口。
  */
 /** @type {any} 全局响应式状态单例 */
 let state = null

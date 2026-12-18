@@ -1,10 +1,9 @@
 /**
- * Tauri 2 前端 API 兼容层（替代原 Electron preload）。
+ * Tauri 2 前端 API 兼容层。
  *
- * 目标：在 Tauri 运行时向渲染层暴露与 `src/preload/index.js` 完全同形的
- * `window.api`（`getPathForFile` / `app` / `window` / `settings` / `models`），
- * 现有组件与 store 调用方式保持不变。Electron 构建下不会安装本层
- * （`window.api` 仍由 preload 注入）。
+ * 在 Tauri 运行时向渲染层暴露 `window.api`（`getPathForFile` / `app` /
+ * `window` / `settings` / `models`），保持组件与 store 的既有调用方式，
+ * 底层统一经 Tauri command / event 与 Rust `modelvault-core` 通信。
  */
 
 import { subscribe } from './events'
@@ -47,9 +46,8 @@ function subscribeMethod(channel) {
 /** 旧 preload 暴露面（形状保持一致）。 */
 export const api = {
   /**
-   * Electron 32+ 通过 webUtils 解析拖拽文件真实路径；Tauri 下 HTML5 File
-   * 不再携带磁盘路径，拖放统一改走 `api/drag-drop.js` 的原生
-   * `tauri://drag-*` 事件桥接（本方法保留形状以兼容旧调用方）。
+   * Tauri 下 HTML5 File 不再携带磁盘路径，拖放统一改走 `api/drag-drop.js`
+   * 的原生 `tauri://drag-*` 事件桥接（本方法保留形状以兼容既有调用方）。
    * @param {File} _file 拖拽文件对象
    * @returns {string}
    */

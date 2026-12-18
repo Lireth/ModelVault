@@ -63,9 +63,9 @@ pub async fn app_report_error(
                 .map(|s| s.chars().take(4000).collect::<String>())
                 .unwrap_or_default();
             if stack.is_empty() {
-                eprintln!("[ModelVault][renderer] {message}");
+                crate::logger::error(format!("[ModelVault][renderer] {message}"));
             } else {
-                eprintln!("[ModelVault][renderer] {message}\n{stack}");
+                crate::logger::error(format!("[ModelVault][renderer] {message}\n{stack}"));
             }
             ApiResult::ok(json!({ "ok": true }))
         },

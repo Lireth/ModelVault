@@ -18,10 +18,28 @@
   "bundle": {
     "active": true,
     "targets": ["nsis"],
+    "publisher": "ModelVault Team",
+    "copyright": "Copyright © 2026 ModelVault Team",
+    "category": "Utility",
+    "shortDescription": "ModelVault（模匣）—— Windows 平台本地 AI 绘画模型管理软件",
+    "longDescription": "ModelVault（模匣）是面向 Windows 平台的本地 AI 绘画模型管理软件，支持模型扫描分类、封面与元数据管理、多模型库、跨库传输、Civitai 识别、备份恢复与模型库体检。",
+    "license": "GPL-3.0",
     "icon": ["icons/icon.ico"],
     "windows": {
+      "digestAlgorithm": "sha256",
+      "timestampUrl": "http://timestamp.digicert.com",
+      "allowDowngrades": false,
       "webviewInstallMode": {
-        "type": "downloadBootstrapper"
+        "type": "downloadBootstrapper",
+        "silent": true
+      },
+      "nsis": {
+        "installMode": "currentUser",
+        "languages": ["SimpChinese", "English"],
+        "compression": "lzma",
+        "installerIcon": "icons/icon.ico",
+        "uninstallerIcon": "icons/icon.ico",
+        "startMenuFolder": "ModelVault"
       }
     }
   }

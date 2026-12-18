@@ -1,5 +1,5 @@
 /**
- * Tauri 窗口级快捷键（等价旧 Electron `src/main/menu.js` 的 before-input-event）：
+ * Tauri 窗口级快捷键（对齐旧版 before-input-event 行为）：
  * - F11：切换全屏（始终可用）；
  * - 开发环境：Ctrl+Shift+I 切换 DevTools、Ctrl+R 重载、Ctrl+Shift+R 强制重载；
  * - 发布构建不响应开发快捷键，且 Rust 侧同样拒绝（双重门禁）。
