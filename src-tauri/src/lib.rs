@@ -6,6 +6,7 @@
 pub mod commands;
 pub mod events;
 pub mod ipc;
+pub mod media;
 pub mod platform;
 pub mod state;
 pub mod window;
@@ -21,7 +22,8 @@ pub fn run() {
     platform::process::wait_for_previous_instance_if_requested();
 
     let context = tauri::generate_context!();
-    let builder = tauri::Builder::default()
+    // 自定义图片协议 mvimg/civimg 必须先于 builder 构建注册
+    let builder = media::protocol::register(tauri::Builder::default())
         // 单实例插件应最先注册：第二实例启动时聚焦已有主窗口后立即退出
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
             println!("[ModelVault] 检测到第二实例启动，聚焦已有主窗口");
@@ -31,6 +33,7 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_clipboard_manager::init())
         .manage(AppState::default())
+        .manage(media::MediaRuntime::new())
         .invoke_handler(tauri::generate_handler![
             // ---- 旧 IPC 通道（58，全部注册；业务状态见 modelvault_ipc::contract） ----
             // 应用域（9）
@@ -112,6 +115,15 @@ pub fn run() {
             commands::system::system_clipboard_read_image,
             commands::system::system_modifier_state,
             commands::system::system_show_context_menu,
+            // ---- 媒体/网络服务内部命令（缩略图缓存与 Civitai 查询） ----
+            commands::media::media_get_thumb_path,
+            commands::media::media_drain_thumbs,
+            commands::media::media_clear_thumbs_queue,
+            commands::media::media_prune_thumbs,
+            commands::media::media_remove_thumbs_for_sources,
+            commands::media::media_read_thumb_snapshot,
+            commands::media::civitai_fetch_model_type,
+            commands::media::civitai_fetch_version_by_hash,
             // ---- 新增文件系统服务命令（11） ----
             commands::fs::fs_stat,
             commands::fs::fs_read_text,
@@ -132,6 +144,10 @@ pub fn run() {
                 "[ModelVault] Tauri 启动（{mode}），数据目录: {}",
                 user_data_dir.display()
             );
+            // 媒体/网络运行时同步：代理、库根、Civitai 开关（协议首请求前就绪）
+            let settings_snapshot = media::load_settings_sync();
+            app.state::<media::MediaRuntime>()
+                .apply_settings(&settings_snapshot);
             window::on_setup(app)?;
             let handle = app.handle();
             // 事件机制基础验证：通知主窗口壳层已就绪（前端可能尚未挂载监听，

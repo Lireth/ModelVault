@@ -15,7 +15,10 @@ use modelvault_core::settings::store::{
 };
 use modelvault_ipc::result::{ApiResult, IpcError};
 
+use tauri::Manager;
+
 use crate::ipc::wrapper;
+use crate::media::MediaRuntime;
 
 fn map_core_error(err: modelvault_core::fs::FsError) -> IpcError {
     IpcError::new(err.code, err.message)
@@ -33,11 +36,12 @@ pub async fn models_load_store(
         window,
         "models:loadStore",
         payload,
-        |_payload, _ctx| async {
+        |_payload, ctx| async move {
             let settings = match SettingsService::load_merged().await {
                 Ok(settings) => settings,
                 Err(err) => return ApiResult::err(map_core_error(err)),
             };
+            ctx.app.state::<MediaRuntime>().apply_settings(&settings);
             let folders = registered_folders(&settings);
             let root_statuses = collect_root_statuses(&folders).await;
             let active = settings
@@ -85,11 +89,13 @@ pub async fn settings_update(
         window,
         "settings:update",
         payload,
-        |payload, _ctx| async move {
+        |payload, ctx| async move {
             let settings = match SettingsService::update(&payload).await {
                 Ok(settings) => settings,
                 Err(err) => return ApiResult::err(map_core_error(err)),
             };
+            // 设置保存后同步代理/库根/Civitai 开关到媒体与网络运行时
+            ctx.app.state::<MediaRuntime>().apply_settings(&settings);
             ApiResult::ok(json!({ "settings": settings }))
         },
     )
