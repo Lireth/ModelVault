@@ -3,12 +3,14 @@
 //! 当前阶段目标：建立命令/事件注册机制、窗口与状态基础、与 Electron 并存的
 //! 启动与打包链路；业务命令按后续迁移计划逐步接入 `modelvault-core`。
 
+pub mod business;
 pub mod commands;
 pub mod events;
 pub mod ipc;
 pub mod media;
 pub mod platform;
 pub mod state;
+pub mod tasks;
 pub mod window;
 
 use tauri::Manager;
@@ -39,70 +41,70 @@ pub fn run() {
             // 应用域（9）
             commands::app::app_get_info,
             commands::app::app_report_error,
-            commands::pending::app_check_update,
-            commands::pending::app_download_update,
-            commands::pending::app_cancel_update_download,
-            commands::pending::app_install_update,
+            commands::update::app_check_update,
+            commands::update::app_download_update,
+            commands::update::app_cancel_update_download,
+            commands::update::app_install_update,
             commands::app::app_open_logs,
-            commands::pending::app_export_diagnostics,
+            commands::diagnostics::app_export_diagnostics,
             commands::window::window_set_theme,
             // 存储域（6）
             commands::store::models_load_store,
-            commands::pending::models_open_library,
-            commands::pending::models_get_detail,
+            commands::store::models_open_library,
+            commands::store::models_get_detail,
             commands::dialog::models_choose_folder,
             commands::dialog::models_choose_tool_dir,
-            commands::pending::models_cross_library_overview,
+            commands::library::models_cross_library_overview,
             // 设置域（1）
             commands::store::settings_update,
             // 扫描域（4）
-            commands::pending::models_scan,
-            commands::pending::models_partial_scan,
-            commands::pending::models_cancel_scan,
-            commands::pending::models_import_models,
+            commands::scan::models_scan,
+            commands::scan::models_partial_scan,
+            commands::scan::models_cancel_scan,
+            commands::files::models_import_models,
             // 元数据域（14）
-            commands::pending::models_save_model_data,
-            commands::pending::models_set_meta_flags,
-            commands::pending::models_set_meta_flags_bulk,
-            commands::pending::models_record_model_open,
-            commands::pending::models_popup_menu,
-            commands::pending::models_transfer_to_library,
-            commands::pending::models_transfer_precheck,
-            commands::pending::models_set_model_tags,
-            commands::pending::models_set_model_tags_bulk,
-            commands::pending::models_set_model_params_bulk,
-            commands::pending::models_rename_tag,
-            commands::pending::models_remove_tag,
-            commands::pending::models_persistence_status,
-            commands::pending::models_repair_meta_store,
+            commands::meta::models_save_model_data,
+            commands::meta::models_set_meta_flags,
+            commands::meta::models_set_meta_flags_bulk,
+            commands::meta::models_record_model_open,
+            commands::meta::models_popup_menu,
+            commands::library::models_transfer_to_library,
+            commands::library::models_transfer_precheck,
+            commands::meta::models_set_model_tags,
+            commands::meta::models_set_model_tags_bulk,
+            commands::meta::models_set_model_params_bulk,
+            commands::meta::models_rename_tag,
+            commands::meta::models_remove_tag,
+            commands::meta::models_persistence_status,
+            commands::meta::models_repair_meta_store,
             // 封面域（9）
-            commands::pending::models_upload_cover,
-            commands::pending::models_paste_cover,
-            commands::pending::models_set_default_cover,
-            commands::pending::models_delete_cover,
-            commands::pending::models_clear_covers,
-            commands::pending::models_clear_all_covers,
-            commands::pending::models_check_health,
-            commands::pending::models_repair_health,
-            commands::pending::models_import_cover,
+            commands::covers::models_upload_cover,
+            commands::covers::models_paste_cover,
+            commands::covers::models_set_default_cover,
+            commands::covers::models_delete_cover,
+            commands::covers::models_clear_covers,
+            commands::covers::models_clear_all_covers,
+            commands::health::models_check_health,
+            commands::health::models_repair_health,
+            commands::covers::models_import_cover,
             // 文件操作域（7）
-            commands::pending::models_delete_model,
+            commands::files::models_delete_model,
             commands::shell::models_reveal,
             commands::ops::models_cancel_op,
-            commands::pending::models_toggle_disabled,
-            commands::pending::models_move_model_to,
-            commands::pending::models_send_to_tool_dir,
-            commands::pending::models_organize_by_tags,
+            commands::files::models_toggle_disabled,
+            commands::files::models_move_model_to,
+            commands::files::models_send_to_tool_dir,
+            commands::files::models_organize_by_tags,
             // 备份与导出域（3）
-            commands::pending::models_export_backup,
-            commands::pending::models_import_backup,
+            commands::backup::models_export_backup,
+            commands::backup::models_import_backup,
             commands::dialog::models_export_model_list,
             // Civitai 域（5）
-            commands::pending::models_civitai_identify,
-            commands::pending::models_civitai_category,
-            commands::pending::models_civitai_complete,
-            commands::pending::models_civitai_import_images,
-            commands::pending::models_warmup_hash,
+            commands::civitai::models_civitai_identify,
+            commands::civitai::models_civitai_category,
+            commands::civitai::models_civitai_complete,
+            commands::civitai::models_civitai_import_images,
+            commands::civitai::models_warmup_hash,
             // ---- 内部基础命令 ----
             commands::internal::ping,
             commands::internal::internal_runtime_info,
@@ -160,10 +162,12 @@ pub fn run() {
                     "isDev": platform::is_dev(),
                 }),
             );
+            commands::update::schedule_startup_update_check(handle.clone());
+            tasks::schedule_auto_backup(handle.clone());
             Ok(())
         })
         .on_menu_event(|app, event| {
-            // 原生上下文菜单动作回传：仅转发带 sysmenu: 前缀的自定义菜单项
+            // 原生上下文菜单动作回传：仅转发带 sysmenu: / ctx: 前缀的自定义菜单项
             let id = event.id().as_ref();
             if let Some(action) = id.strip_prefix("sysmenu:") {
                 let _ = events::emit_to_main(
@@ -171,6 +175,117 @@ pub fn run() {
                     "system:menuAction",
                     serde_json::json!({ "id": action }),
                 );
+                return;
+            }
+            if let Some(action) = id.strip_prefix("ctx:") {
+                let target = app
+                    .state::<AppState>()
+                    .popup_target
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner())
+                    .clone();
+                let Some(target) = target else {
+                    return;
+                };
+                match action {
+                    "reveal" => {
+                        let _ = platform::shell::show_item_in_folder(std::path::Path::new(&target));
+                    }
+                    "copyPath" => {
+                        use tauri_plugin_clipboard_manager::ClipboardExt;
+                        let _ = app.clipboard().write_text(target);
+                    }
+                    "copyParams" | "copyTriggers" => {
+                        let app_handle = app.clone();
+                        let target_for_task = target.clone();
+                        let is_params = action == "copyParams";
+                        tauri::async_runtime::spawn(async move {
+                            use tauri_plugin_clipboard_manager::ClipboardExt;
+                            let meta = {
+                                let state = app_handle.state::<AppState>();
+                                let store = state.meta.lock().await;
+                                store.get_model_meta(&target_for_task)
+                            };
+                            let text = if is_params {
+                                meta.as_ref()
+                                    .and_then(|m| m.get("params"))
+                                    .and_then(|p| {
+                                        let obj = p.as_object()?;
+                                        let mut parts = Vec::new();
+                                        if let Some(steps) =
+                                            obj.get("steps").and_then(|v| v.as_f64())
+                                        {
+                                            parts.push(format!("Steps: {}", steps as i64));
+                                        }
+                                        let cfg_min = obj.get("cfgMin").and_then(|v| v.as_f64());
+                                        let cfg_max = obj.get("cfgMax").and_then(|v| v.as_f64());
+                                        match (cfg_min, cfg_max) {
+                                            (Some(a), Some(b)) if a != b => {
+                                                parts.push(format!("CFG: {a}~{b}"))
+                                            }
+                                            (Some(a), _) => parts.push(format!("CFG: {a}")),
+                                            (None, Some(b)) => parts.push(format!("CFG: {b}")),
+                                            _ => {}
+                                        }
+                                        if let Some(s) = obj
+                                            .get("sampler")
+                                            .and_then(|v| v.as_str())
+                                            .filter(|s| !s.is_empty())
+                                        {
+                                            parts.push(format!("Sampler: {s}"));
+                                        }
+                                        if let Some(s) = obj
+                                            .get("scheduler")
+                                            .and_then(|v| v.as_str())
+                                            .filter(|s| !s.is_empty())
+                                        {
+                                            parts.push(format!("Scheduler: {s}"));
+                                        }
+                                        if let (Some(min), Some(max)) = (
+                                            obj.get("resMin").and_then(|v| v.as_f64()),
+                                            obj.get("resMax").and_then(|v| v.as_f64()),
+                                        ) {
+                                            parts.push(format!(
+                                                "Size: {}x{}",
+                                                min as i64, max as i64
+                                            ));
+                                        }
+                                        Some(parts.join(", "))
+                                    })
+                                    .unwrap_or_default()
+                            } else {
+                                meta.as_ref()
+                                    .and_then(|m| m.get("triggerWords"))
+                                    .and_then(|v| v.as_str())
+                                    .unwrap_or("")
+                                    .to_string()
+                            };
+                            if !text.is_empty() {
+                                let _ = app_handle.clipboard().write_text(text);
+                            }
+                        });
+                    }
+                    "openDetail" | "toggleDisabled" | "moveModel" | "transferToLibrary"
+                    | "toggleFavorite" | "deleteModel" => {
+                        let action_name = match action {
+                            "openDetail" => "openDetail",
+                            "toggleDisabled" => {
+                                if target.to_lowercase().ends_with(".disabled") {
+                                    "enableModel"
+                                } else {
+                                    "disableModel"
+                                }
+                            }
+                            other => other,
+                        };
+                        let _ = events::emit_to_main(
+                            app,
+                            "models:menuAction",
+                            serde_json::json!({ "id": target, "action": action_name }),
+                        );
+                    }
+                    _ => {}
+                }
             }
         })
         .on_window_event(|window, event| {

@@ -1,9 +1,23 @@
-//! 关联存储元数据/增量日志/索引模块入口（后续按迁移计划补齐）。
+//! 关联存储元数据/增量日志/索引模块入口。
 //!
 //! 目录与文件约定与 Electron 版本保持一致，不得改变用户数据格式：
 //! - `<root>/.modelvault/store.json`
 //! - `<root>/.modelvault/journal/delta-<seq>.json`
 //! - `<root>/.modelvault/index.json`、`index-journal/`
+
+pub mod covers;
+pub mod health;
+pub mod meta;
+
+pub use covers::{
+    append_cover_meta, build_cover_response, clear_all_covers, clear_covers, cover_list_from_meta,
+    delete_cover, relativize_cover, resolve_cover, set_default_cover,
+};
+pub use meta::{
+    is_empty_model_meta, is_rel_dir_in_scope, is_rel_key_in_scope, is_unsafe_model_key,
+    normalize_model_meta, normalize_snapshot_seq, normalize_store_data, plan_meta_relinks,
+    to_rel_key, MetaStore, PersistenceStatus,
+};
 
 /// 关联存储目录名。
 pub const DATA_DIR: &str = ".modelvault";

@@ -45,7 +45,7 @@ async fn settings_update_splits_bootstrap_and_library_layers() {
         "modelsFolders": [library.to_string_lossy()],
         "proxyMode": "direct",
         "theme": "light",
-        "cardSize": "md",
+        "cardSize": "large",
         "autoScan": true,
     }));
     let merged = SettingsService::update_at(&user_data, &patch)
@@ -53,7 +53,7 @@ async fn settings_update_splits_bootstrap_and_library_layers() {
         .expect("settings update");
     assert_eq!(merged["theme"], "light");
     assert_eq!(merged["proxyMode"], "direct");
-    assert_eq!(merged["cardSize"], "md");
+    assert_eq!(merged["cardSize"], "large");
     assert_eq!(merged["autoScan"], true);
 
     let bootstrap_path = user_data.join("settings.json");
@@ -69,7 +69,7 @@ async fn settings_update_splits_bootstrap_and_library_layers() {
     let library_path = library.join(".modelvault").join("settings.json");
     let lib: Value = serde_json::from_slice(&fs::read(&library_path).unwrap()).unwrap();
     assert_eq!(lib["theme"], "light");
-    assert_eq!(lib["cardSize"], "md");
+    assert_eq!(lib["cardSize"], "large");
     assert_eq!(lib["autoScan"], true);
     assert!(lib.get("proxyMode").is_none(), "引导键不得写入库层");
     assert!(lib.get("modelsFolder").is_none());
@@ -83,7 +83,7 @@ async fn settings_update_splits_bootstrap_and_library_layers() {
     assert_eq!(merged["proxyMode"], "direct");
     let lib: Value = serde_json::from_slice(&fs::read(&library_path).unwrap()).unwrap();
     assert_eq!(lib["theme"], "dark");
-    assert_eq!(lib["cardSize"], "md");
+    assert_eq!(lib["cardSize"], "large");
 
     // 读取合并视图：库层 + 引导层覆盖，顺序正确
     let loaded = SettingsService::load_merged_at(&user_data)
@@ -126,7 +126,7 @@ async fn load_store_helpers_read_index_snapshot_and_root_statuses() {
         "root": library.to_string_lossy(),
         "savedAt": 1730000000000.0,
         "durationMs": 12.5,
-        "models": [{ "id": "a.safetensors", "name": "a" }],
+        "models": [{ "id": "a.safetensors", "name": "a", "type": "lora" }],
     });
     fs::write(
         data_dir.join("index.json"),

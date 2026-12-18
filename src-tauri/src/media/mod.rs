@@ -60,6 +60,28 @@ impl MediaRuntime {
         self.civitai_enabled.load(Ordering::SeqCst)
     }
 
+    /// 直接同步当前模型库根目录（与业务会话根保持一致；切根清理缩略图队列）。
+    pub fn set_current_root(&self, root: Option<PathBuf>) {
+        let changed = {
+            let current = self
+                .current_root
+                .read()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            match (current.as_deref(), root.as_deref()) {
+                (Some(a), Some(b)) => path_key(a) != path_key(b),
+                (None, None) => false,
+                _ => true,
+            }
+        };
+        if changed {
+            *self
+                .current_root
+                .write()
+                .unwrap_or_else(|poisoned| poisoned.into_inner()) = root;
+            self.thumbs.clear_deferred_jobs();
+        }
+    }
+
     /// 应用合并设置（代理/库根/Civitai 开关同步）。
     pub fn apply_settings(&self, settings: &Value) {
         let mode = self.network.apply_proxy_from_settings(settings);

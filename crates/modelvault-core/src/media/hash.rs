@@ -1,7 +1,10 @@
 //! 缓存文件名依赖的哈希：SHA-256（civcache）与 MD5（缩略图，需与 Electron
 //! 既有缓存文件名保持逐位一致，避免升级后缓存全部失效）。
 
+use std::path::Path;
+
 use sha2::{Digest, Sha256};
+use tokio::io::AsyncReadExt;
 
 /// 64 位小写十六进制 SHA-256。
 pub fn sha256_hex(data: &[u8]) -> String {
@@ -11,6 +14,26 @@ pub fn sha256_hex(data: &[u8]) -> String {
         out.push_str(&format!("{byte:02x}"));
     }
     out
+}
+
+/// 流式计算文件 SHA-256（64 位小写十六进制），用于模型文件识别/预热。
+pub async fn sha256_file_hex(path: &Path) -> std::io::Result<String> {
+    let mut file = tokio::fs::File::open(crate::paths::io_path(path)).await?;
+    let mut hasher = Sha256::new();
+    let mut buffer = vec![0u8; 4 * 1024 * 1024];
+    loop {
+        let read = file.read(&mut buffer).await?;
+        if read == 0 {
+            break;
+        }
+        hasher.update(&buffer[..read]);
+    }
+    let digest = hasher.finalize();
+    let mut out = String::with_capacity(64);
+    for byte in digest {
+        out.push_str(&format!("{byte:02x}"));
+    }
+    Ok(out)
 }
 
 /// 32 位小写十六进制 MD5（RFC 1321，纯实现避免额外系统依赖）。
