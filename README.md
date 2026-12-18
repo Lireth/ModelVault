@@ -1,14 +1,15 @@
 # ModelVault（模匣）
 
 ![Platform](https://img.shields.io/badge/Windows-10%2B-0078D6?logo=windows11&logoColor=white)
-![Electron](https://img.shields.io/badge/Electron-45-47848F?logo=electron&logoColor=white)
+![Tauri](https://img.shields.io/badge/Tauri-2-24C8DB?logo=tauri&logoColor=white)
+![Rust](https://img.shields.io/badge/Rust-stable-000000?logo=rust&logoColor=white)
 ![Vue](https://img.shields.io/badge/Vue-3.5-4FC08D?logo=vuedotjs&logoColor=white)
 ![Node](https://img.shields.io/badge/Node.js-%E2%89%A522.22-339933?logo=nodedotjs&logoColor=white)
-![Tests](https://img.shields.io/badge/tests-vitest%202100%2B-6E9F18?logo=vitest&logoColor=white)
+![Tests](https://img.shields.io/badge/tests-vitest%20876%20%2B%20cargo%20238-6E9F18?logo=vitest&logoColor=white)
 ![Release](https://img.shields.io/github/v/release/Lireth/ModelVault?include_prereleases&label=release)
 ![License](https://img.shields.io/github/license/Lireth/ModelVault)
 
-基于 **Electron + Vite + Vue 3** 的 Windows 平台本地 AI 绘画模型管理软件，单文件便携 EXE，开箱即用。
+基于 **Tauri 2 + Rust + Vite + Vue 3** 的 Windows 平台本地 AI 绘画模型管理软件，提供便携版单文件 EXE 与 NSIS 安装包，开箱即用。
 
 ## 目录
 
@@ -22,6 +23,7 @@
 - [项目结构](#项目结构)
 - [开发指南](#开发指南)
 - [安全要点](#安全要点)
+- [交付文档](#交付文档)
 
 ## 核心功能
 
@@ -86,30 +88,32 @@
 
 ## 快速开始
 
-环境要求：Windows 10 及以上，Node.js ≥ 22.22.2（`package.json` `engines` 声明；仓库未启用 `engine-strict`，npm 对越界版本默认仅告警不阻断，请自行确认版本——jsdom 31 要求 Node ≥ 22.22；CI 与发布构建统一以 Node 24 执行）。
+环境要求：Windows 10 及以上（含 WebView2 Runtime，Windows 11 与新版 Windows 10 默认预装；安装包在缺失时会自动下载引导程序），Node.js ≥ 22.22.2，Rust stable（`x86_64-pc-windows-msvc`）与 MSVC 生成工具（Visual Studio Build Tools）。
 
 ```bash
 # 1. 安装依赖（prepare 脚本自动激活 husky pre-commit 钩子）
 npm install
 
-# 2. 启动开发模式（热重载）
+# 2. 启动开发模式（Tauri 开发窗口 + Vite 热重载）
 npm start
-```
 
-> Electron 二进制镜像（O2）：`electron_mirror` / `electron_builder_binaries_mirror` 非 npm 项目配置键（npm 11+ 会对 `.npmrc` 中的这两项打印 “Unknown project config” 告警），已迁移为环境变量——CI 在 `ci.yml` / `release.yml` 的 job 级 `env` 注入 `ELECTRON_MIRROR` 与 `ELECTRON_BUILDER_BINARIES_MIRROR`；本地开发者在国内网络环境下可在 `npm install` 前设置同名环境变量（PowerShell：`$env:ELECTRON_MIRROR='https://npmmirror.com/mirrors/electron/'`，另一项同理，值见 CI 工作流）加速首次下载；不设置则回落官方源，功能不受影响。
+# 3. 构建正式发布产物（便携版 EXE + NSIS 安装包）
+npm run dist
+```
 
 > pre-commit 门禁（lint-staged）：提交前对**暂存文件**依次执行 `eslint --fix` 与 `prettier --write`（js/mjs/cjs/vue），json/css/html/md/yml 走 `prettier --write`；修复结果自动重新暂存，ESLint 报错即阻断提交。CI 全量门禁口径不变，钩子仅把反馈前移到本地。
 
 ## 技术栈
 
-| 组件             | 版本 | 说明                                   |
-| ---------------- | ---- | -------------------------------------- |
-| Electron         | ^45  | 跨平台桌面运行时                       |
-| electron-vite    | ^6   | 构建/开发工具链，内置 HMR 热重载       |
-| Vue 3            | ^3.5 | 渲染进程前端框架                       |
-| electron-builder | ^26  | Windows 打包（portable 单文件便携版）  |
-| Vite             | ^8   | 底层构建引擎（Rolldown 内核）          |
-| vitest           | ^5   | 单元测试（主进程 + 渲染层 store/组件） |
+| 组件       | 版本   | 说明                                                            |
+| ---------- | ------ | --------------------------------------------------------------- |
+| Tauri 2    | ^2.13  | 桌面运行时（Rust 主程序 + 系统 WebView2）                       |
+| Rust       | stable | 应用核心（`modelvault-core` / `modelvault-ipc` / `desktop` 壳） |
+| Vue 3      | ^3.5   | 渲染层前端框架                                                  |
+| Vite       | ^8     | 渲染层构建与 HMR（Rolldown 内核）                               |
+| vitest     | ^5     | 渲染层 store / 组件与共享契约层测试                             |
+| cargo test | —      | Rust 核心/契约/验收测试（含真实磁盘链路验收）                   |
+| NSIS       | 3.13   | Windows 安装包（Tauri bundler 管理）                            |
 
 ## 键盘与鼠标快捷键
 
@@ -134,59 +138,62 @@ npm start
 
 | 命令                        | 说明                                                                                            |
 | --------------------------- | ----------------------------------------------------------------------------------------------- |
-| `npm start` / `npm run dev` | 启动开发模式（主进程/渲染进程热重载）                                                           |
-| `npm run build`             | 编译主进程、preload、渲染进程到 `out/`                                                          |
+| `npm start` / `npm run dev` | 启动 Tauri 开发模式（Rust 桌面壳 + Vite 渲染层热重载）                                          |
+| `npm run build`             | 等同 `npm run dist`，构建正式发布产物                                                           |
+| `npm run vite:build`        | 仅构建渲染层到 `dist-tauri/renderer/`（Tauri 内嵌资源）                                         |
 | `npm run lint`              | ESLint 代码检查（flat config，错误级规则）                                                      |
-| `npm run typecheck`         | TypeScript checkJs 纯类型检查（shared/preload/main/renderer JS，严格度棘轮）                    |
-| `npm test`                  | 运行单元测试（vitest，`test:watch` 为监视模式）                                                 |
+| `npm run typecheck`         | TypeScript checkJs 纯类型检查（shared + renderer JS，严格度棘轮）                               |
+| `npm test`                  | 运行渲染层/共享层单元测试（vitest，`test:watch` 为监视模式）                                    |
 | `npm run test:coverage`     | 运行单元测试并生成覆盖率报告（含防退化阈值门禁）                                                |
-| `npm run smoke`             | 启动 `out/` 编译产物冒烟检查（主窗口/页面加载/preload+IPC 往返/图片协议）                       |
+| `cargo test --workspace`    | 运行 Rust 核心 / IPC 契约 / 桌面壳测试（含真实磁盘链路验收测试）                                |
+| `npm run smoke`             | 启动真实便携版 EXE 冒烟（`smoke:legacy` 旧版数据兼容、`smoke:relocated` 异目录运行）            |
 | `npm run bench`             | 渲染层性能基准（默认 10k 合成模型：筛选/搜索/排序/拼音；`--models=50000`、`--check`、`--json`） |
-| `npm run preview`           | 以生产构建产物启动应用预览                                                                      |
-| `npm run dist`              | 编译并打包单文件便携版 EXE 到 `dist/{version}/`                                                 |
-| `npm run dist:dir`          | 编译并生成免安装目录（快速验证打包结果）                                                        |
+| `npm run dist`              | 构建 Tauri release → 便携版 EXE + NSIS 安装包 + SHA256 校验和到 `dist/{version}/`               |
+| `npm run dist:portable`     | 仅构建便携版 EXE（跳过 NSIS 安装包）                                                            |
 
 ## 打包说明
 
-- 打包配置见 `electron-builder.yml`（portable 单文件便携版，x64），产物为 `dist/{version}/ModelVault-{version}.exe`
-- 单文件 EXE 运行时不在其所在目录生成任何文件：引导信息（库列表/激活库）与日志保存在 `%APPDATA%\modelvault\`，库设置与模型元数据随库保存在用户选择的模型文件夹
-- 首次启动需解压到系统临时目录，启动速度略慢于常规安装版；Windows 10+ 可直接运行，无额外运行时依赖
-- 如需更换应用图标，替换 `build/icon.ico`（需包含 256×256 及以上尺寸）；也可临时放置 512×512 以上的正方形 `icon.png` 到 `build/`，运行 `node scripts/generate-icon.mjs` 生成多尺寸 ico（源图不入库）
+- 打包配置见 `src-tauri/tauri.conf.json`（Tauri 2，Windows x64）：`bundle.targets = ["nsis"]` 生成 NSIS 安装包，`scripts/build-release.mjs` 将独立可执行文件复制为便携版。
+- 产物位于 `dist/{version}/`：
+  - `ModelVault-{version}.exe`：自包含便携版单文件（应用内更新与 GitHub Release 资产按此命名）；
+  - `ModelVault-{version}.exe.sha256`：SHA256 校验和；
+  - `ModelVault_{version}_x64-setup.exe`：NSIS 安装包（默认当前用户安装至 `%LOCALAPPDATA%\ModelVault`，静默参数 `/S`，卸载程序 `uninstall.exe`）；
+  - `ModelVault_{version}_x64-setup.exe.sha256`：安装包校验和。
+- 应用数据目录与旧版保持一致：引导设置（库列表/激活库/代理/工具目录）与日志保存在 `%APPDATA%\modelvault\`，库设置与模型元数据随库保存在用户选择的模型文件夹 `.modelvault\`；便携版与安装版共用同一份用户数据，卸载不会删除用户数据。
+- 便携版可在任意目录运行（含中文/空格路径），不会在 EXE 所在目录写入任何文件；首次运行依赖系统 WebView2 Runtime（Windows 10+ 通常已预装，NSIS 安装包在缺失时自动下载引导程序）。
+- 应用图标：`src-tauri/icons/icon.ico`（含 16/24/32/48/64/128/256 多尺寸）；如需更换，放置 512×512 以上正方形 PNG 到 `src-tauri/icons/icon.png`，运行 `node scripts/generate-icon.mjs` 重新生成（源图不入库）。
+- 首次启动初始化日志、引导设置；已有旧版（Electron）用户数据直接识别并自动完成「全局设置 → 引导层 + 库层」分层迁移，详见 [用户数据兼容说明](docs/data-compatibility.md)。
 
 ## 项目结构
 
 ```
 ModelVault/
-├── build/                        # 打包资源：应用图标 icon.ico
 ├── image/                        # 软件界面截图（README 展示用）
+├── docs/                         # 架构、数据兼容、发布回滚、清理清单与测试报告
 ├── .github/workflows/            # CI 质量门禁（ci.yml）+ 标签发布构建（release.yml）
-├── scripts/                      # 工具脚本（启动冒烟 smoke / 性能基准 bench / 应用图标生成 / CSP 检查）
+├── scripts/                      # 发布构建 build-release / 启动冒烟 tauri-smoke / 性能基准 bench / 图标生成 / CSP 改写
+├── crates/
+│   ├── modelvault-core/          # Rust 业务核心：扫描/元数据/封面/备份/文件操作/网络/媒体协议/
+│   │                             #   设置/更新校验/跨库传输等（含 acceptance 验收测试）
+│   └── modelvault-ipc/           # 58 旧通道 + fs 命令 + 事件契约、payload schema、错误码与契约导出
+├── src-tauri/                    # Tauri 2 桌面壳（Cargo.toml / tauri.conf.json / capabilities / icons）
+│   └── src/
+│       ├── lib.rs / main.rs      # 启动编排、命令注册、退出落盘、单实例
+│       ├── commands/             # Tauri commands（应用/存储/设置/扫描/元数据/封面/文件/备份/Civitai/更新/窗口/系统/fs）
+│       ├── business.rs           # 命令公共编排（库根会话、设置同步、路径归属校验、缩略图任务）
+│       ├── media/                # mvimg / civimg 自定义协议与媒体运行时
+│       ├── platform/             # 对话框/剪贴板/Shell/进程/安全边界/系统信息
+│       ├── window/               # 无边框主窗口、窗口状态持久化、导航拦截、外链白名单
+│       ├── tasks.rs              # 目录监控、自动备份、哈希预热、渲染层看门狗
+│       ├── logger.rs             # 按天日志（%APPDATA%\modelvault\logs）
+│       └── smoke.rs              # 真实可执行文件启动冒烟检查（MODELVAULT_SMOKE=1）
 ├── src/
-│   ├── shared/                   # 主/渲染进程共享契约与常量（分类标签/扩展名/默认设置/
-│   │                             #   枚举/错误码/全局快捷键注册表；IPC 契约注册表按域拆分在 ipc-schema/，
-│   │                             #   异常字段安全读取助手 error-text.js）
-│   ├── main/                     # 主进程
-│   │   ├── index.js              # 应用入口：生命周期、单实例锁、全局错误处理
-│   │   ├── windows/mainWindow.js # 主窗口创建/管理（窗口状态记忆、WCO 标题栏）
-│   │   ├── menu.js               # 窗口级快捷键（无原生菜单栏模式）
-│   │   ├── ipc.js                # IPC 处理器注册入口（应用信息/主题/异常上报）
-│   │   ├── ipc/models/           # 模型管理 IPC 适配层（按域拆分：scan/decorate/covers/
-│   │   │                         #   meta/misc/files/civitai/backup/store/）
-│   │   ├── protocol.js           # mvimg:// / civimg:// 图片协议门面（protocol/：
-│   │   │                         #   local-image 白名单校验 / remote-image CDN 代理）
-│   │   ├── fatal-error.js / quit.js / theme.js / logger.js / smoke.js（冒烟检查项）
-│   │   ├── utils.js              # 共享原语门面（utils/：路径/并发/网络/进程/文件系统）
-│   │   └── services/             # 主进程服务层：扫描分类、关联存储（.modelvault/）与
-│   │                             #   持久化状态中心、原子写入、元数据重关联、目录监控、
-│   │                             #   封面/缩略图、装饰管线领域事实（decorate/）、备份恢复、
-│   │                             #   检查更新、Civitai 客户端、哈希预热、网络代理、
-│   │                             #   绘画工具目录发送、跨库总览、safetensors 头部解析等
-│   ├── preload/                  # 预加载脚本（O5 按域拆分）：core.js IPC 通道白名单
-│   │                             #   校验原语、api/ 九域便捷方法切片、index.js 装配门面
-│   │                             #   + contextBridge 暴露；thumb-preload.js 缩略图渲染子窗口
-│   └── renderer/                 # 渲染进程（Vue 3）
+│   ├── shared/                   # 渲染层契约与常量（分类标签/扩展名/默认设置/枚举/错误码/
+│   │                             #   快捷键/生成 IPC contract；error-text 纯助手）
+│   └── renderer/                 # 渲染层（Vue 3）
 │       └── src/
 │           ├── App.vue / main.js / error-report.js  # 根组件 / 入口 / 错误上报链路
+│           ├── api/              # Tauri 兼容层（window.api、invoke/event、窗口控件、拖放/快捷键、fs 服务）
 │           ├── constants/        # 推荐参数常量、强调色预设
 │           ├── store/            # 全局响应式状态（按域拆分：筛选/库切换/批量/
 │           │                     #   增量扫描/封面/Civitai/智能视图/派生数据等）
@@ -197,71 +204,73 @@ ModelVault/
 │                                 #   StatsPage（stats/ 分块）/ CrossLibraryOverview /
 │                                 #   SettingsPage（settings/ 分块）/ ConfirmOverlay /
 │                                 #   PersistenceStatusBar / ToastHost
-├── tests/                        # vitest 单元测试（主进程 + 渲染层 store 与组件）
-├── electron.vite.config.mjs      # electron-vite 配置
-├── electron-builder.yml          # 打包配置（portable 单文件）
+├── tests/                        # vitest 单元测试（渲染层 store/组件 + 共享契约层）
+├── vite.config.mjs               # 渲染层构建配置（输出 dist-tauri/renderer）
+├── tsconfig.json                 # checkJs 类型检查配置
 └── package.json
 ```
 
 ## 开发指南
 
-### 主进程与渲染进程通信
+### 渲染层与 Rust 通信
 
-渲染进程**没有**裸 `invoke` 入口，所有 invoke 通道必须在 `src/shared/ipc-schema/` 注册表登记（O-3 按域拆分：`schema-*.js` 域文件声明、`index.js` 聚合门面为唯一导入入口；单一来源：preload 白名单由注册表键集派生，payload schema 一并声明，未登记通道被 fail-closed 拒绝）：
+渲染层通过 `window.api.*`（`src/renderer/src/api/index.js` 安装的 Tauri 兼容层）调用业务能力，链路如下：
 
-1. 在 `src/shared/ipc-schema/` 对应域文件（`schema-app.js` / `schema-meta.js` 等 `schema-*.js`）中登记通道：带参通道用 `vObj`/`vStr` 等构造器声明 payload 结构门禁，无参通道登记 `vVoid()`：
+1. `window.api` 语义方法 → `src/renderer/src/api/invoke.js` 的 `invokeChannel(channel, payload)`；
+2. `channels.js` 依据 `src/shared/generated/ipc-contract.js` 将旧通道名（58 个）映射为 Tauri command 名（`models:scan` → `models_scan`）；事件订阅经 `api/events.js` 统一复用底层 `listen`；
+3. Rust `src-tauri/src/commands/` 的命令经 `ipc/wrapper.rs` 统一执行：来源窗口校验（仅 `main`）→ `modelvault-ipc::schema` payload 校验 → handler → 错误结构收敛（`{ error, code }` / `{ canceled, code }`）；业务实现位于 `crates/modelvault-core/`；
+4. 新增/调整通道时同步修改 `crates/modelvault-ipc/src/{channels,contract,schema,events}.rs`，并重新导出前端契约：
 
-```js
-'my:channel': vObj({ fields: { id: vStr({ required: true, max: 2000 }) } })
+```bash
+cargo run -p modelvault-ipc --bin export-contract > src/shared/generated/ipc-contract.json
 ```
 
-2. 在 `src/main/ipc.js` 或 `src/main/ipc/models/` 对应域模块中注册处理器（统一经 `wrapHandler`，自动执行 schema 前置校验与异常兜底；事件推送类通道在 `IPC_EVENT_CHANNELS` 登记，preload 的订阅白名单由此派生）：
-
-```js
-wrapHandler('my:channel', async (event, payload) => {
-  return 'result'
-})
-```
-
-3. 在 `src/preload/api/` 对应域文件（与 schema 域同名：`app.js` / `settings.js` / `store.js` / `scan.js` / `meta.js` / `covers.js` / `files.js` / `backup.js` / `civitai.js`）中添加语义化方法（内部统一走 `core.js` 的 `invokeValidated` / `subscribe`；`index.js` 仅装配 api 面并经 contextBridge 暴露），渲染进程通过 `window.api.myDomain.doThing(payload)` 调用。
-
-4. 业务失败返回 `{ error: '展示文案' }`；preload 会在 IPC 边界统一附加稳定 `code`（枚举见 `src/shared/error-codes.js`，`error` 文案保持不变）。新增失败路径优先用 `ipcError(IPC_ERROR.X, '文案')` 显式给码；渲染层按 `code` 做离线/繁忙/冲突等分支，不要匹配中文文案。
-
-> invoke 通道与两侧调用/注册点、事件通道与 preload 订阅点的一致性均由 `tests/ipcSchema.test.js` 双向对账锁定，任一侧漏改即测试失败。错误码契约另由 `tests/errorCodeReconcile.test.js` 对账：兼容映射（中文文案 → code）的每个键必须仍能在源码中找到产出点，映射值与源码中的 `E_*` 字面量必须是枚举成员——改文案不会再让失败路径静默退化为 `E_BUSINESS`。
+> 契约一致性由 Rust 测试（`modelvault-ipc`）与 `tests/tauriIpcAdapter.test.js` 双向锁定；错误码契约由 `tests/errorCodeReconcile.test.js` 对账（映射文案须能在前端 JS 或 Rust 源码中找到产出点，`E_*` 字面量必须是枚举成员）。
 
 ### 类型检查
 
-项目为纯 JavaScript，以 TypeScript 编译器 `checkJs` 模式做**纯类型检查**（`npm run typecheck`，无构建产物）：`tsconfig.json` 当前覆盖 `src/shared/`（IPC 通道单一来源注册表、默认设置等跨进程契约）、`src/preload/`、`src/main/` 全层（services、ipc handlers、协议/窗口/入口）以及 `src/renderer/src/` 全部 `.js`（store/composables/components 纯逻辑/常量；`.vue` 模板不在 checkJs 范围，由组件测试覆盖）。`src/renderer/src/store/global.d.ts` 声明 `window.api` 与 `*.vue`/`*.css` 模块。覆盖范围与严格度按棘轮渐进扩展：严格度开关仅开启「实测零错误（或一次性修复后归零）」的项（当前已开启十一项：`strictNullChecks` / `strictFunctionTypes` / `strictBindCallApply` / `noImplicitThis` / `noFallthroughCasesInSwitch` / `noImplicitOverride` / `noUncheckedIndexedAccess` / `noImplicitReturns` / `useUnknownInCatchVariables` / `noImplicitAny` / `exactOptionalPropertyTypes`；待消化项已清空，棘轮收官，台账见 `tsconfig.json` 注释）。`useUnknownInCatchVariables` 消化模式已固化：catch 变量按 unknown 处理，`.message/.code/.name/.stack` 一律经 `src/shared/error-text.js` 纯助手（`errorMessage`/`errorCode`/`errorName`/`errorStack`）安全读取，非 Error 抛出值降级为可读文案、行为不漂移；为跨模块共享的数据结构补写 JSDoc 类型标注（如 `SchemaRule`/`WatcherState`/`BackupManifest` typedef）即可让检查器捕获字段改名/漏改类回归，也是消化剩余严格度开关的主要途径。
+项目渲染层为纯 JavaScript，以 TypeScript 编译器 `checkJs` 模式做**纯类型检查**（`npm run typecheck`，无构建产物）：`tsconfig.json` 覆盖 `src/shared/`（共享常量/错误码/生成契约）与 `src/renderer/src/` 全部 `.js`（store/composables/components 纯逻辑/常量；`.vue` 模板不在 checkJs 范围，由组件测试覆盖），`src/renderer/src/store/api.d.ts` 将 `window.api` 结构派生自 Tauri 兼容层实现。严格度开关按棘轮保持十一项全开（`strictNullChecks` / `strictFunctionTypes` / `strictBindCallApply` / `noImplicitThis` / `noFallthroughCasesInSwitch` / `noImplicitOverride` / `noUncheckedIndexedAccess` / `noImplicitReturns` / `useUnknownInCatchVariables` / `noImplicitAny` / `exactOptionalPropertyTypes`）。
 
 ### 快捷键与窗口
 
-应用不显示原生菜单栏，快捷键在 `src/main/menu.js` 中通过 `before-input-event` 窗口级注册：`F11` 全屏切换；DevTools 与刷新快捷键**仅在开发环境生效**。窗口统一在 `src/main/windows/` 管理，可参照 `mainWindow.js` 创建多窗口。
+主窗口由 Rust `src-tauri/src/window/mod.rs` 创建（1200×800 / 最小 960×640、无边框、隐藏菜单栏），窗口状态持久化到 `%APPDATA%\modelvault\window-state.json`（字段与旧版完全兼容）；导航仅允许应用自身来源，外链仅白名单 https 域名经系统浏览器打开。窗口快捷键由渲染层 `api/window-shortcuts.js` 捕获后调用 `window_handle_shortcut`：`F11` 全屏切换；DevTools 与刷新快捷键**仅在开发环境生效**（发布版拒绝）。
 
 ### 日志
 
-- 位置：`%APPDATA%\modelvault\logs\modelvault-YYYY-MM-DD.log`（按天分文件，保留 14 天）
-- 用法：`import logger from './logger'` 后调用 `logger.info / warn / error`
-- 性能基线（PERF-2）：冷启动/切库等关键路径耗时以 `[perf]` 前缀写入日志（`startPerf` 打点，见 `src/main/services/perf.js`；缩略图渲染仅记录超过 2s 的慢任务），优化前后可按前缀检索对比
-- 主进程全局异常自动记录；渲染进程异常经 `app:reportError` 通道上报写入同一日志，同类错误节流降噪
+- 位置：`%APPDATA%\modelvault\logs\modelvault-YYYY-MM-DD.log`（本地日期按天分文件，单文件 5MB 滚动分片，最多 5 个/天，保留 14 天）
+- Rust 侧：`crate::logger::{info,warn,error}`（`src-tauri/src/logger.rs`），启动、窗口、IPC 慢调用/失败、更新、退出落盘与未捕获 panic 均写入日志
+- 渲染层异常经 `app:reportError` 通道上报后写入同一日志（同类错误节流降噪）
+- 设置页「打开日志目录」与「导出诊断包」读取同一目录，诊断包支持脱敏导出
 
 ### 测试
 
-单元测试位于 `tests/`（118 个文件 / 2196 个用例通过，另 1 个跳过；渲染层 store 测试自 appStore.test.js 按域拆分为 appStore*.test.js，共享装配在 `tests/helpers/storeTest.js`）：主进程纯逻辑与 IPC handler（node 环境）、渲染层 store 按域拆分测试、组件交互测试（`@vue/test-utils` + jsdom，文件头 `// @vitest-environment jsdom` 声明）。Electron API 在 `tests/setup.js` 中统一 mock，公共挂载/IPC 脚手架在 `tests/helpers/` 中复用。新增纯函数模块或组件交互时请同步补充用例，运行 `npm test` 验证；`npm run test:coverage` 受防退化阈值门禁约束（Statements 79% / Branches 71% / Functions 77% / Lines 81%），门禁按「实测基线下浮 ~10pt」口径随基线上移棘轮渐进上调（棘轮记录见 `vitest.config.mjs` 注释）。
+- 渲染层/共享层：`npm test`（65 个文件 / 876 个用例，vitest；store 按域拆分测试 + 组件交互测试 `@vue/test-utils` + jsdom）；`npm run test:coverage` 受防退化阈值门禁约束（Statements 79% / Branches 71% / Functions 77% / Lines 81%）
+- Rust：`cargo test --workspace`（238 个用例，覆盖 `modelvault-core` 单元测试与 `tests/acceptance.rs` 真实磁盘链路验收：扫描/装饰/元数据日志恢复/导入移动删除重关联查重/多库传输总览/备份恢复/旧版设置迁移与损坏保护）
+- 发布产物冒烟：`npm run smoke`（首次启动）、`npm run smoke:legacy`（旧版用户数据识别与迁移）、`npm run smoke:relocated`（便携版复制到中文/空格目录运行）；冒烟由 `MODELVAULT_SMOKE=1` 驱动 Rust `smoke.rs` 注入渲染层检查并校验落盘状态，详见 [测试报告](docs/test-report.md)
 
 ### CI 与发版
 
-- `ci.yml`：push 到 main / PR 时运行质量门禁（Node 24 单腿：ESLint → Prettier → 类型检查 → 单元测试（含覆盖率门禁）→ 三端编译 → 产物完整性校验 → 启动冒烟 → 覆盖率归档；`release.yml` 打包同为 Node 24，并在打包前复跑同口径门禁（lint/格式/类型/运行时依赖审计/覆盖率测试）并归档 SPDX SBOM，验证与出货构建口径统一）
-- `release.yml`：推送 `v*` 标签触发 Windows 打包，自动创建 GitHub Release 并附加 EXE 与 SHA256 校验和（标签版本须与 `package.json` 一致，不一致构建提前失败；打包后先做 portable EXE 启动冒烟，通过后才创建 Release）
-- **发版流程与版本号约定（A2）**：目标约定为 `v{major}.{minor}.{patch}` 语义化格式（如 `v0.9.0`）——更新 `package.json` 版本号并提交 → `git tag v0.9.0` → 推送标签即自动构建并创建 Release（默认标记为 Latest）；打包流程可在 Actions 页用 `workflow_dispatch` 输入版本号（缺省读取 `package.json` 的 `version`）做不建 Release 的演练。**当前公测沿用 `Beta-{minor}` 遗留标签**（如 `Beta-0.9`）：不触发 `release.yml`，需本地 `npm run dist` 打包后手动创建 Pre-release 并上传 `ModelVault-{version}.exe` 与 `.sha256`。应用内更新只识别 v 前缀纯数字三段版本（V-06 安全设计），Beta 标签发布不会出现在应用内更新提示中；Latest 为遗留标签时会自动回查 Release 列表取最新合规版本，列表内也无合规版本则视为暂无更新
-- **定时依赖审计**：每周一 04:00 UTC 对 lockfile 执行依赖漏洞巡检（不跑完整门禁），填补 main 分支无推送时的 CVE 检测空白
-- **代码签名（E1）**：配置仓库 Secrets `CSC_LINK`（base64 PFX）与 `CSC_KEY_PASSWORD` 后，electron-builder 自动为 EXE 做 SHA256 Authenticode 签名；`MODELVAULT_SIGNER_THUMBPRINT`（证书 SHA1 指纹）会在构建期注入主进程，应用内更新下载复用与安装前均强制「签名有效 + 指纹一致」。构建期注入的指纹优先于运行期同名环境变量（后者仅在未签名构建时作为兜底配置，不能覆盖官方钉扎）。未配置证书时构建继续，应用内更新退化为仅 SHA256 校验；安装前会复核文件哈希与下载完成时记录的校验和基准一致，不一致即拒绝安装并清理
+- `ci.yml`：push 到 main / PR 时运行质量门禁（Node 24 + Rust stable：ESLint → Prettier → 类型检查 → 渲染层单测覆盖率 → `cargo test --workspace` → Tauri 2 正式构建（便携版 + NSIS）→ 产物/校验和校验 → 首次启动/旧版数据/异目录三项真实冒烟 → 产物与覆盖率归档）
+- `release.yml`：推送 `v*` 标签触发 Windows 打包，复跑同口径门禁后构建（可选 Windows 代码签名），校验便携版与安装包 Authenticode 签名，执行三项启动冒烟，通过后创建 GitHub Release 并附加 `ModelVault-{version}.exe`、`ModelVault_{version}_x64-setup.exe` 及各自 `.sha256`、SPDX SBOM
+- **发版流程与版本号约定**：标签 `v{major}.{minor}.{patch}`（如 `v0.9.0`），须与 `package.json` / `src-tauri/tauri.conf.json` / `src-tauri/Cargo.toml` 三处版本一致；`workflow_dispatch` 可输入版本号做不建 Release 的演练。应用内更新只识别 `v` 前缀纯数字三段版本，按 Release 资产名 `ModelVault-{version}.exe` 与 `.exe.sha256` 查找
+- **代码签名（E1）**：配置仓库 Secrets `CSC_LINK`（base64 PFX）与 `CSC_KEY_PASSWORD` 后，工作流将证书导入当前用户证书库并生成 Tauri 签名配置（`certificateThumbprint` + SHA256 + 时间戳），Tauri bundler 为主程序与 NSIS 安装包签名；`MODELVAULT_SIGNER_THUMBPRINT`（证书 SHA1 指纹）在构建期注入 Rust 主程序，应用内更新下载复用与安装前强制「签名有效 + 指纹一致」。未配置证书时构建继续并告警，应用内更新退化为仅 SHA256 校验
+- **定时依赖审计**：每周一 04:00 UTC 对 lockfile 执行运行时依赖漏洞巡检
+- 发布与回滚细节见 [发布与回滚说明](docs/release-and-rollback.md)
 
 ## 安全要点
 
-- `contextIsolation: true` + `nodeIntegration: false` + `sandbox: true`，渲染进程无 Node 能力；preload 仅暴露白名单通道
-- `mvimg://` 图片协议仅允许访问当前模型根目录内文件（越界返回 403）；`civimg://` 远程图片代理仅放行 Civitai 官方 CDN 域名白名单（https 强制，防 SSRF）
-- 渲染进程导航一律拦截；外部链接仅 https 且命中域名白名单（github.com / civitai.com / civitai.red）才经系统浏览器打开，其余静默拦截（用户信息段伪装与相似域名均按真实主机匹配拒绝）；HTML 含 CSP 策略
-- 模型删除移入系统回收站（非永久删除）；扫描根目录白名单校验；删除/移动/禁用/跨库传输等破坏性操作统一按 realpath 校验归属，库内 junction 指向库外时拒绝；封面导入有图片魔数校验与大小预检；move 模式拖拽导入必须经原生来源确认框（列出来源、默认取消）
-- 缩略图隐藏窗口与主窗口同样经 `setWindowOpenHandler` 拒绝新窗口；`civimg://` 回源 FIFO 队列限容（超限快速失败走 502 且不记负缓存），Range 透传白名单要求至少一侧非空；渲染可控字符串写日志前统一净化；诊断包可选脱敏导出（将模型库路径、用户目录与用户名替换为占位符）
-- 应用内更新强制 SHA256 校验；配置发布者证书指纹后，下载复用与安装前还会校验 Authenticode（状态 Valid + 指纹一致），失败即拒绝执行
-- 开发类快捷键（DevTools/刷新）在生产环境禁用
+- Tauri 2 权限最小化：`src-tauri/capabilities/main.json` 仅授予主窗口事件监听与标题栏窗口控制权限；对话框/剪贴板/单实例均由 Rust 侧调用，前端无原生 fs/shell/http 插件权限
+- `mvimg://`（Windows 映射为 `http://mvimg.localhost`）仅允许访问当前模型根目录内文件（realpath 归属校验，越界返回 403）；`civimg://` 远程代理仅放行 Civitai 官方 CDN 域名白名单（https 强制，防 SSRF）
+- 渲染层权限请求一律拒绝（`on_permission_request`），导航仅允许应用自身来源；外部链接仅 https 且命中域名白名单（github.com / civitai.com / civitai.red）才经系统浏览器打开；生产 CSP 禁止内联脚本与内联样式
+- 模型删除移入系统回收站（非永久删除）；扫描根目录白名单校验；删除/移动/禁用/跨库传输等破坏性操作统一按 realpath 校验归属，库内 junction 指向库外时拒绝；封面导入有图片魔数校验与大小预检；move 模式拖拽导入经原生来源确认框
+- `civimg://` 回源 FIFO 队列限容（超限快速失败且不记负缓存），Range 透传白名单要求至少一侧非空；渲染可控字符串写日志前统一净化；诊断包可选脱敏导出（模型库路径、用户目录与用户名替换为占位符）
+- 应用内更新强制 SHA256 校验；配置发布者证书指纹后，下载复用与安装前还校验 Authenticode（Valid + 指纹一致），失败即拒绝执行
+- 开发类快捷键（DevTools/刷新）在生产环境禁用；发布构建关闭 WebView2 DevTools 与浏览器默认快捷键
+
+## 交付文档
+
+- [Tauri 2 架构说明](docs/architecture.md)
+- [用户数据兼容说明](docs/data-compatibility.md)
+- [发布与回滚说明](docs/release-and-rollback.md)
+- [Electron 依赖清理清单](docs/electron-cleanup.md)
+- [正式发布测试报告](docs/test-report.md)

@@ -5,11 +5,10 @@ import { fileURLToPath } from 'node:url'
 import { applyProductionCsp } from './scripts/csp.mjs'
 
 /**
- * Tauri 2 渲染层构建配置（与 electron-vite 并存）：
- * - 复用同一份 src/renderer 前端源码与 CSP 构建期改写；
+ * Tauri 2 渲染层构建配置：
+ * - 以 src/renderer 为根与 CSP 构建期改写；
  * - base 使用相对路径，保证 Tauri 生产资源从内嵌资源目录加载；
- * - 产物独立输出到 dist-tauri/renderer，不覆盖 Electron 的 out/ 产物。
- * Electron 的 dev/build 仍由 electron.vite.config.mjs 驱动。
+ * - 产物输出到 dist-tauri/renderer，由 tauri.conf.json frontendDist 引用。
  */
 const rootDir = path.dirname(fileURLToPath(import.meta.url))
 const rendererRoot = path.resolve(rootDir, 'src/renderer')

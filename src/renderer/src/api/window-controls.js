@@ -1,6 +1,5 @@
 /**
  * Tauri 无边框窗口的标题栏窗口控制（最小化 / 最大化还原 / 关闭）。
- * 仅在 Tauri 运行时被调用；Electron 继续使用原生标题栏控件。
  */
 
 import { getCurrentWindow } from '@tauri-apps/api/window'

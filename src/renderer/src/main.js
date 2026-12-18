@@ -16,9 +16,8 @@ function startRendererHeartbeat() {
 
 /**
  * 启动编排：
- * - Electron：`window.api` 已由 preload 注入，直接启动；
- * - Tauri：安装前端 API 兼容层（invoke / event / 窗口控件）后再挂载，
- *   保证组件与 store 的 `window.api` 调用在首屏即可用。
+ * 在 Tauri 运行时先安装前端 API 兼容层（invoke / event / 窗口控件），
+ * 保证组件与 store 的 `window.api` 调用在首屏即可用，再挂载 Vue 应用。
  */
 async function bootstrap() {
   if (isTauriRuntime()) {

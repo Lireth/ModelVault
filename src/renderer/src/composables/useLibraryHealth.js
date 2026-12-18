@@ -9,6 +9,27 @@ import { errorMessage } from '../../../shared/error-text'
  * 状态与动作自包含，组件仅做模板绑定——可独立于设置页复用与测试。
  */
 /**
+ * 库体检报告（Rust `models:checkHealth` 返回的只读快照结构）
+ * @typedef {object} HealthReport
+ * @property {string} root 体检的模型根目录
+ * @property {number} checkedAt 体检时刻
+ * @property {number} totalModels 待体检模型条目总数
+ * @property {number} checkedModels 实际存在并完成完整性判定的模型文件数
+ * @property {number} totalCoverRefs 封面引用总数
+ * @property {{rel: string}[]} missingFiles 元数据存在但文件缺失的条目
+ * @property {{rel: string, reason: string, sizeBytes: number}[]} brokenModels 疑似损坏的模型文件
+ * @property {{model: string, cover: string, reason: string}[]} brokenCovers 失效封面引用
+ * @property {{rel: string, code: string}[]} inaccessibleFiles 无法确认状态的模型文件
+ * @property {{model: string, cover: string, code: string}[]} inaccessibleCovers 无法确认状态的封面
+ * @property {{name: string, sizeBytes: number}[]} orphanCovers 无引用孤儿封面
+ * @property {{hash: string, models: string[]}[]} duplicateHashes 内容重复分组
+ * @property {boolean} dataReset 元数据是否曾被损坏重置
+ * @property {{missingFiles: number, brokenModels: number, brokenCovers: number,
+ *   orphanCovers: number, duplicateHashes: number, inaccessible: number,
+ *   repairable: number}} summary 数量摘要
+ */
+
+/**
  * 模型完整性原因码 → 展示文案（与 library-health.inspectModelIntegrity 对应）
  * @type {Record<string, string>}
  */
@@ -22,7 +43,7 @@ const BROKEN_REASON_LABELS = {
 export function useLibraryHealth() {
   const healthBusy = ref(false)
   const healthRepairing = ref(false)
-  /** @type {import('vue').Ref<import('../../../main/services/library-health.js').HealthReport | null>} */
+  /** @type {import('vue').Ref<HealthReport | null>} */
   const healthReport = ref(null)
 
   /** 体检报告摘要（无报告时为 null） */

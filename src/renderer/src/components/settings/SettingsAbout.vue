@@ -68,8 +68,7 @@ async function onCopyDiagnostics() {
   const info = appInfo.value
   const lines = [
     `ModelVault v${info.version}`,
-    `Electron ${info.electron}`,
-    `Node ${info.node}`,
+    `Tauri ${info.tauri}`,
     `Platform ${info.platform || 'unknown'}`,
     `UserAgent ${navigator.userAgent}`,
   ]
@@ -217,10 +216,10 @@ async function onInstallUpdate() {
     <dl v-if="appInfo" class="about-list">
       <dt>软件</dt>
       <dd>{{ appInfo.name }} v{{ appInfo.version }} Beta</dd>
-      <dt>Electron</dt>
-      <dd>{{ appInfo.electron }}</dd>
-      <dt>Node</dt>
-      <dd>{{ appInfo.node }}</dd>
+      <dt>桌面运行时</dt>
+      <dd>Tauri {{ appInfo.tauri }}</dd>
+      <dt>平台</dt>
+      <dd>{{ appInfo.platform }}</dd>
     </dl>
     <p v-else class="setting-desc">版本信息加载中…</p>
     <!-- 应用内检查更新（E1）：portable 分发无自动更新，引导前往 Release 页下载 -->

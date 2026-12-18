@@ -72,6 +72,26 @@ pub fn internal_renderer_heartbeat(app: AppHandle) -> ApiResult<Value> {
     ApiResult::ok(json!({ "ok": true }))
 }
 
+/// 冒烟检查结果回传（仅 `MODELVAULT_SMOKE=1` 且来自主窗口时接受结果并退出）。
+#[tauri::command]
+pub fn internal_smoke_report(
+    app: AppHandle,
+    window: tauri::WebviewWindow,
+    payload: Option<Value>,
+) -> ApiResult<Value> {
+    if window.label() != "main" {
+        return ApiResult::err(IpcError::new(
+            modelvault_ipc::result::codes::SECURITY,
+            "不允许的 IPC 来源",
+        ));
+    }
+    if !crate::smoke::is_enabled() {
+        return ApiResult::err(IpcError::unsupported("该命令仅在冒烟模式可用"));
+    }
+    crate::smoke::handle_report(&app, payload.unwrap_or(json!({})));
+    ApiResult::ok(json!({ "ok": true }))
+}
+
 fn now_ms() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)

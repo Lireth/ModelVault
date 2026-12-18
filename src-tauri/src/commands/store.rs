@@ -426,11 +426,9 @@ pub async fn settings_update(
                 Ok(settings) => settings,
                 Err(err) => return ApiResult::err(map_core_error(err)),
             };
-            // 重新加载合并视图（库设置随激活库切换时同步）
-            let merged = match SettingsService::load_merged().await {
-                Ok(value) => value,
-                Err(_) => settings,
-            };
+            // update 内部已完成「磁盘现状 + patch」的合并规范化并返回完整视图；
+            // 无激活库时库字段仅在内存生效（与旧版一致），不得再从磁盘重载覆盖。
+            let merged = settings;
             business::sync_media_runtime(&ctx.app, &merged);
             business::sync_fs_roots(&ctx.app, &merged);
             let folder = merged

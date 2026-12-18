@@ -2215,7 +2215,7 @@ pub async fn flush_before_exit(app: &AppHandle) {
         meta.flush().await;
     }
     crate::window::persist_window_state(app);
-    println!("[ModelVault] 退出前数据落盘完成");
+    crate::logger::info("[ModelVault] 退出前数据落盘完成");
 }
 
 const RENDERER_HEARTBEAT_INTERVAL_MS: u64 = 5_000;

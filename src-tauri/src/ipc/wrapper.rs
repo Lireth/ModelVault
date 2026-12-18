@@ -112,13 +112,13 @@ where
     }
     let elapsed = started.elapsed().as_millis();
     if elapsed >= SLOW_COMMAND_THRESHOLD_MS {
-        eprintln!("[ModelVault][perf] {channel} 耗时 {elapsed}ms");
+        crate::logger::warn(format!("[ModelVault][ipc] {channel} 慢调用（{elapsed}ms）"));
     }
     if let ApiResult::Err(err) = &result {
-        eprintln!(
+        crate::logger::error(format!(
             "[ModelVault][ipc] {channel} 处理失败 [{}]（耗时 {elapsed}ms）: {}",
             err.code, err.error
-        );
+        ));
     }
     result
 }
