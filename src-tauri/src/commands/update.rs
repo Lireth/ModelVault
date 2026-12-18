@@ -878,19 +878,56 @@ pub fn schedule_startup_update_check(app: AppHandle) {
             return;
         }
         let result = check_update_inner(&app).await;
-        if result.get("error").is_some()
-            || result.get("hasUpdate").and_then(|v| v.as_bool()) != Some(true)
-        {
-            return;
+        if let Some(payload) = build_startup_update_payload(&result) {
+            let _ = events::emit_to_main(&app, "app:updateAvailable", payload);
         }
-        let payload = json!({
-            "current": result.get("current").cloned().unwrap_or(json!("")),
-            "latest": result.get("latest").cloned().unwrap_or(json!("")),
-            "releaseUrl": result.get("releaseUrl").cloned().unwrap_or(json!("")),
-            "releaseNotes": result.get("releaseNotes").cloned().unwrap_or(json!("")),
-            "canDownload": result.get("canDownload").and_then(|v| v.as_bool()) == Some(true),
-            "downloadSize": result.get("downloadSize").cloned().unwrap_or(json!(0)),
-        });
-        let _ = events::emit_to_main(&app, "app:updateAvailable", payload);
     });
+}
+
+/// 组装启动静默检查推送载荷（仅「无错误且有更新」时返回）：
+/// 渲染层 `applyUpdateAvailable` 要求 `hasUpdate === true`，因此必须显式携带。
+fn build_startup_update_payload(result: &serde_json::Value) -> Option<serde_json::Value> {
+    if result.get("error").is_some()
+        || result.get("hasUpdate").and_then(|v| v.as_bool()) != Some(true)
+    {
+        return None;
+    }
+    Some(json!({
+        "hasUpdate": true,
+        "current": result.get("current").cloned().unwrap_or(json!("")),
+        "latest": result.get("latest").cloned().unwrap_or(json!("")),
+        "releaseUrl": result.get("releaseUrl").cloned().unwrap_or(json!("")),
+        "releaseNotes": result.get("releaseNotes").cloned().unwrap_or(json!("")),
+        "canDownload": result.get("canDownload").and_then(|v| v.as_bool()) == Some(true),
+        "downloadSize": result.get("downloadSize").cloned().unwrap_or(json!(0)),
+    }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn startup_update_payload_requires_update_and_no_error() {
+        assert!(build_startup_update_payload(&json!({"error": "网络失败"})).is_none());
+        assert!(build_startup_update_payload(&json!({"hasUpdate": false})).is_none());
+        assert!(build_startup_update_payload(&json!({})).is_none());
+    }
+
+    #[test]
+    fn startup_update_payload_carries_has_update_and_defaults() {
+        let payload = build_startup_update_payload(&json!({
+            "current": "0.9.0",
+            "latest": "1.0.0",
+            "releaseUrl": "https://example.invalid/r",
+            "releaseNotes": "notes",
+            "hasUpdate": true
+        }))
+        .expect("payload");
+        assert_eq!(payload["hasUpdate"], json!(true));
+        assert_eq!(payload["current"], json!("0.9.0"));
+        assert_eq!(payload["latest"], json!("1.0.0"));
+        assert_eq!(payload["canDownload"], json!(false));
+        assert_eq!(payload["downloadSize"], json!(0));
+    }
 }

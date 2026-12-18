@@ -334,8 +334,10 @@ pub struct AppState {
     pub popup_target: Mutex<Option<String>>,
     /// 目录监控运行时（autoRescan 轮询）。
     pub watcher: crate::tasks::WatcherRuntime,
-    /// 后台哈希预热进行中的模型 id 集合（避免重复读盘/重复落盘）。
-    pub warmup_inflight: Mutex<std::collections::HashSet<String>>,
+    /// 后台哈希预热运行时（优先级队列/体积索引/快筛缓存/失败退避/磁盘画像）。
+    pub warmup: crate::tasks::WarmupRuntime,
+    /// 渲染层最近一次心跳时刻（epoch ms，用于 WebView2 崩溃/卡死恢复）。
+    renderer_heartbeat_ms: AtomicU64,
     /// 启动时刻（epoch ms）。
     pub started_at_ms: u64,
 }
@@ -346,6 +348,7 @@ impl Default for AppState {
             .duration_since(UNIX_EPOCH)
             .map(|d| d.as_millis() as u64)
             .unwrap_or(0);
+        let renderer_heartbeat_ms = AtomicU64::new(started_at_ms);
         Self {
             settings: Mutex::new(BTreeMap::new()),
             fs_roots: RwLock::new(initial_fs_roots()),
@@ -360,7 +363,8 @@ impl Default for AppState {
             update: Mutex::new(UpdateState::default()),
             popup_target: Mutex::new(None),
             watcher: crate::tasks::WatcherRuntime::default(),
-            warmup_inflight: Mutex::new(std::collections::HashSet::new()),
+            warmup: crate::tasks::WarmupRuntime::default(),
+            renderer_heartbeat_ms,
             started_at_ms,
         }
     }
@@ -383,6 +387,22 @@ fn initial_fs_roots() -> Vec<PathBuf> {
 }
 
 impl AppState {
+    /// 记录渲染层心跳（epoch ms）。
+    pub fn touch_renderer_heartbeat(&self) {
+        self.renderer_heartbeat_ms.store(
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map(|d| d.as_millis() as u64)
+                .unwrap_or(0),
+            Ordering::SeqCst,
+        );
+    }
+
+    /// 读取渲染层最近一次心跳时刻（epoch ms）。
+    pub fn renderer_heartbeat_ms(&self) -> u64 {
+        self.renderer_heartbeat_ms.load(Ordering::SeqCst)
+    }
+
     /// 合并设置增量并返回当前完整内存设置视图。
     pub fn merge_settings(&self, patch: &serde_json::Map<String, Value>) -> Value {
         let mut guard = self

@@ -3,7 +3,7 @@
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde_json::{json, Value};
-use tauri::AppHandle;
+use tauri::{AppHandle, Manager};
 
 use modelvault_ipc::dto::PingResponse;
 use modelvault_ipc::result::ApiResult;
@@ -61,6 +61,14 @@ pub fn internal_emit_test_event(app: AppHandle, payload: Option<Value>) -> ApiRe
         events::INTERNAL_TEST,
         json!({ "message": message, "timestampMs": now_ms() }),
     );
+    ApiResult::ok(json!({ "ok": true }))
+}
+
+/// 渲染层存活心跳：主窗口 webview 周期上报，用于崩溃/卡死检测与自动恢复。
+#[tauri::command]
+pub fn internal_renderer_heartbeat(app: AppHandle) -> ApiResult<Value> {
+    app.state::<crate::state::AppState>()
+        .touch_renderer_heartbeat();
     ApiResult::ok(json!({ "ok": true }))
 }
 

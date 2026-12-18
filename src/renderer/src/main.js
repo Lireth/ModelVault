@@ -2,7 +2,17 @@ import { createApp } from 'vue'
 import App from './App.vue'
 import { createErrorReporter } from './error-report'
 import { isTauriRuntime } from './api/platform'
+import { invokeInternal } from './api/invoke'
 import './assets/styles/main.css'
+
+/** 渲染层存活心跳（5s）：Rust 侧据此检测 WebView2 崩溃/卡死并自动恢复 */
+function startRendererHeartbeat() {
+  const tick = () => {
+    void invokeInternal('internal_renderer_heartbeat')
+  }
+  tick()
+  setInterval(tick, 5000)
+}
 
 /**
  * 启动编排：
@@ -19,6 +29,7 @@ async function bootstrap() {
     // 窗口级快捷键（F11 / 开发期 DevTools 与重载）等价 Electron menu.js
     const { installWindowShortcuts } = await import('./api/window-shortcuts.js')
     installWindowShortcuts()
+    startRendererHeartbeat()
   }
 
   const app = createApp(App)

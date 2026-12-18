@@ -644,38 +644,9 @@ pub async fn models_warmup_hash(
                 Ok(value) => value,
                 Err(err) => return ApiResult::err(err),
             };
-            let app_handle = ctx.app.clone();
-            tauri::async_runtime::spawn(async move {
-                let Some(mtime) = file_mtime_ms(&id).await else {
-                    return;
-                };
-                let Ok(hash) = sha256_file_hex(Path::new(&id)).await else {
-                    return;
-                };
-                let state = app_handle.state::<AppState>();
-                let mut store = state.meta.lock().await;
-                let mut latest = meta_map(&store.get_model_meta(&id).unwrap_or_else(|| json!({})));
-                latest.insert("hash".into(), json!(hash));
-                latest.insert("hashMtime".into(), json!(mtime));
-                store.set_model_meta(&id, &Value::Object(latest));
-                store.save_delta_now().await;
-                drop(store);
-                let _ = crate::events::emit_to_main(
-                    &app_handle,
-                    "models:warmupProgress",
-                    json!({
-                        "active": false,
-                        "id": id,
-                        "percent": 0,
-                        "hashedBytes": 0,
-                        "totalBytes": 0,
-                        "done": 1,
-                        "remaining": 0,
-                        "hash": hash,
-                        "completions": [{"id": id, "hash": hash}],
-                    }),
-                );
-            });
+            // 统一走预热队列的优先级通道：与后台预热共享进行中去重/元数据回写/
+            // 进度事件，插入队首立即调度（不受扫描暂停外的批量延迟影响）。
+            crate::tasks::request_priority_warmup(ctx.app.clone(), id);
             ApiResult::ok(json!({"ok": true}))
         },
     )

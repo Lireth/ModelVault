@@ -10,10 +10,11 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use modelvault_core::backup::{
     build_backup_parts, read_manifest_from_zip, restore_library, restore_partial_library,
-    write_backup_zip,
+    restore_settings_only, write_backup_zip, write_backup_zip_with_progress, BackupParts,
 };
 use modelvault_core::files::{
-    import_one_source, move_model_with_sidecars, plan_import_target, toggle_disabled_path,
+    import_one_source, move_model_with_sidecars, normalize_import_sources, plan_import_target,
+    toggle_disabled_path,
 };
 use modelvault_core::fs::CancelFlag;
 use modelvault_core::media::hash::sha256_file_hex;
@@ -23,7 +24,7 @@ use modelvault_core::scan::{
     decorate_models, read_library_index, scan_models, write_library_index, ScanOptions,
 };
 use modelvault_core::settings::normalize::normalize_settings;
-use modelvault_core::settings::store::SettingsService;
+use modelvault_core::settings::store::{is_registered_library, SettingsService};
 use modelvault_core::store::health::{collect_health, repair_health};
 use modelvault_core::store::MetaStore;
 use modelvault_core::transfer::{precheck_transfer, transfer_models_to_library};
@@ -471,7 +472,17 @@ async fn acceptance_multi_library_transfer_overview_backup_restore() {
     assert_eq!(parts.models, 1);
     assert_eq!(parts.covers_count, 1);
     let zip_path = dir.join("full-backup.zip");
-    write_backup_zip(&zip_path, &parts).await.unwrap();
+    let mut progress: Vec<(usize, usize)> = Vec::new();
+    write_backup_zip_with_progress(&zip_path, &parts, |done, total| {
+        progress.push((done, total));
+    })
+    .await
+    .unwrap();
+    assert!(!progress.is_empty());
+    let (last_done, total) = *progress.last().unwrap();
+    assert_eq!(last_done, total);
+    assert_eq!(total, 2 + 1 + parts.covers.len());
+    assert!(progress.windows(2).all(|pair| pair[0].0 <= pair[1].0));
     let manifest = read_manifest_from_zip(&zip_path).unwrap();
     assert_eq!(manifest["mode"], "full");
     assert_eq!(manifest["partial"], false);
@@ -626,6 +637,65 @@ async fn acceptance_settings_legacy_migration_and_corruption_recovery() {
         })
         .count();
     assert!(lib_backups >= 1, "库设置损坏应保留备份文件");
+
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn acceptance_path_normalization_and_settings_backup_error() {
+    // 1. 导入来源词法规范化（对齐 path.resolve）与去重
+    let normalized = normalize_import_sources(&[
+        r"D:\Models\LoRA\..\LoRA\a.safetensors".to_string(),
+        r"D:\Models\LoRA\.\a.safetensors".to_string(),
+        r"relative\b.safetensors".to_string(),
+        String::new(),
+    ])
+    .expect("sources");
+    assert_eq!(
+        normalized,
+        vec![r"D:\Models\LoRA\a.safetensors".to_string()]
+    );
+
+    // 2. 模型库登记路径比较：大小写/分隔符/词法点段归一后一致
+    let settings = json!({
+        "modelsFolders": [r"D:\Models\MyLib"],
+    });
+    assert!(is_registered_library(&settings, r"D:\Models\MyLib"));
+    assert!(is_registered_library(&settings, r"d:/models/mylib/"));
+    assert!(is_registered_library(
+        &settings,
+        r"D:\Models\Other\..\MyLib"
+    ));
+    assert!(!is_registered_library(&settings, r"D:\Models\Other"));
+    assert!(!is_registered_library(&settings, ""));
+
+    // 3. 仅设置备份中设置数据损坏：返回明确错误而非静默未恢复
+    let dir = temp_dir("settings-backup-corrupt");
+    let root = dir.join("library");
+    fs::create_dir_all(root.join(".modelvault")).unwrap();
+    let zip_path = dir.join("corrupt-settings.zip");
+    let parts = BackupParts {
+        settings_text: "{broken".to_string(),
+        store_text: String::new(),
+        manifest_text: json!({"app": "modelvault-backup", "version": 1, "settings": true})
+            .to_string(),
+        manifest: json!({"app": "modelvault-backup", "version": 1, "settings": true}),
+        covers: Vec::new(),
+        models: 0,
+        covers_count: 0,
+        mode: "full".to_string(),
+        partial: false,
+    };
+    write_backup_zip(&zip_path, &parts).await.unwrap();
+    let manifest = json!({"app": "modelvault-backup", "version": 1, "settings": true});
+    let mut meta = MetaStore::new();
+    let error = restore_settings_only(Some(&root), &zip_path, &manifest, &mut meta)
+        .await
+        .expect_err("损坏设置必须报错");
+    assert!(
+        error.contains("备份中的设置数据损坏"),
+        "unexpected error: {error}"
+    );
 
     let _ = fs::remove_dir_all(&dir);
 }

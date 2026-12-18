@@ -13,9 +13,17 @@ pub mod state;
 pub mod tasks;
 pub mod window;
 
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
+
 use tauri::Manager;
 
 use state::AppState;
+
+/// 退出落盘流程只启动一次（防止 prevent_exit 重复触发）。
+static EXIT_FLUSH_STARTED: AtomicBool = AtomicBool::new(false);
+/// 退出前落盘等待上限（ms，对齐旧 quit.js FLUSH_TIMEOUT_MS）。
+const EXIT_FLUSH_TIMEOUT_MS: u64 = 5_000;
 
 /// 启动 Tauri 应用。
 pub fn run() {
@@ -109,6 +117,7 @@ pub fn run() {
             commands::internal::ping,
             commands::internal::internal_runtime_info,
             commands::internal::internal_emit_test_event,
+            commands::internal::internal_renderer_heartbeat,
             // ---- 系统级能力命令（Rust 侧权限最小化，仅主窗口可调用） ----
             commands::window::window_handle_shortcut,
             commands::system::system_get_info,
@@ -165,6 +174,7 @@ pub fn run() {
             commands::update::schedule_startup_update_check(handle.clone());
             tasks::schedule_auto_backup(handle.clone());
             tasks::schedule_store_error_watch(handle.clone());
+            tasks::schedule_renderer_watchdog(handle.clone());
             Ok(())
         })
         .on_menu_event(|app, event| {
@@ -296,11 +306,37 @@ pub fn run() {
             window::on_window_event(window, event);
         });
 
-    if let Err(err) = builder.run(context) {
-        eprintln!("[ModelVault] 应用启动失败: {err}");
-        platform::shell::show_error_box("模匣 启动失败", &err.to_string());
-        std::process::exit(1);
-    }
+    let app = match builder.build(context) {
+        Ok(app) => app,
+        Err(err) => {
+            eprintln!("[ModelVault] 应用启动失败: {err}");
+            platform::shell::show_error_box("模匣 启动失败", &err.to_string());
+            std::process::exit(1);
+        }
+    };
+    app.run(|app_handle, event| {
+        if let tauri::RunEvent::ExitRequested { api, code, .. } = event {
+            // 用户关窗/系统退出（code=None）先阻止退出，完成落盘再退出；
+            // 落盘流程自身调用的 app.exit(0)（code=Some）直接放行。
+            if code.is_none() && !EXIT_FLUSH_STARTED.swap(true, Ordering::SeqCst) {
+                api.prevent_exit();
+                let handle = app_handle.clone();
+                tauri::async_runtime::spawn(async move {
+                    let flushed = tokio::time::timeout(
+                        Duration::from_millis(EXIT_FLUSH_TIMEOUT_MS),
+                        tasks::flush_before_exit(&handle),
+                    )
+                    .await;
+                    if flushed.is_err() {
+                        eprintln!(
+                            "[ModelVault] 退出落盘等待超过 {EXIT_FLUSH_TIMEOUT_MS}ms 仍未完成，强制退出（数据可能未完整保存）"
+                        );
+                    }
+                    handle.exit(0);
+                });
+            }
+        }
+    });
 }
 
 /// 获取主窗口（供命令在需要时定位窗口）。

@@ -76,15 +76,26 @@ pub fn percent_decode_strict(input: &str) -> Option<String> {
 
 /// 解析请求 URL 得到目标路径文本：
 /// - `mvimg://local/<encoded>`；
-/// - Windows Tauri 适配：`http://mvimg.localhost/local/<encoded>`。
+/// - Windows Tauri 适配：`http://mvimg.localhost/local/<encoded>`；
+/// - wry WebView2 自定义协议还原：`mvimg://localhost/local/<encoded>`
+///   （拦截 `http://mvimg.localhost/...` 后按 workaround 前缀规则还原为
+///   `mvimg://localhost/...`，处理器实际收到的正是该形态）。
 pub fn parse_local_image_url(raw: &str) -> Option<String> {
     let parsed = url::Url::parse(raw).ok()?;
     let encoded = match parsed.scheme() {
         "mvimg" => {
-            if parsed.host_str()? != "local" {
-                return None;
+            let path = parsed.path().trim_start_matches('/');
+            match parsed.host_str()? {
+                "local" => path.to_string(),
+                "localhost" => {
+                    if path == "local" {
+                        String::new()
+                    } else {
+                        path.strip_prefix("local/")?.to_string()
+                    }
+                }
+                _ => return None,
             }
-            parsed.path().trim_start_matches('/').to_string()
         }
         "http" | "https" => {
             if parsed.host_str()? != "mvimg.localhost" {
@@ -391,6 +402,16 @@ mod tests {
             parse_local_image_url("http://mvimg.localhost/local/C%3A%5Cx.png").as_deref(),
             Some(r"C:\x.png")
         );
+        // wry WebView2 还原后的自定义协议 URI（host=localhost + local/ 前缀）
+        assert_eq!(
+            parse_local_image_url("mvimg://localhost/local/C%3A%5Cx.png").as_deref(),
+            Some(r"C:\x.png")
+        );
+        assert_eq!(
+            parse_local_image_url("mvimg://localhost/local").as_deref(),
+            Some("")
+        );
+        assert_eq!(parse_local_image_url("mvimg://localhost/evil/x"), None);
     }
 
     #[tokio::test]

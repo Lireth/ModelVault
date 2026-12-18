@@ -101,6 +101,7 @@ pub async fn ensure_root_store(app: &AppHandle, root: &Path) -> Result<(), IpcEr
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
         .clear();
+    state.warmup.clear_for_library_switch();
     app.state::<MediaRuntime>()
         .set_current_root(Some(root.to_path_buf()));
     Ok(())

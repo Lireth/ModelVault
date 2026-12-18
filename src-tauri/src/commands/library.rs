@@ -2,7 +2,7 @@
 
 use std::path::Path;
 
-use serde_json::{json, Value};
+use serde_json::Value;
 use tauri::{AppHandle, Manager, WebviewWindow};
 
 use modelvault_core::overview::collect_library_overview;

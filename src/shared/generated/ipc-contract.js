@@ -346,9 +346,8 @@ export const IPC_CONTRACT = Object.freeze({
     {
       channel: 'models:warmupHash',
       command: 'models_warmup_hash',
-      reason:
-        '按需哈希已实现立即后台计算/回写/完成事件；完整优先级队列、磁盘画像、失败退避与扫描后自动入队细则仍待补齐',
-      status: 'partial',
+      reason: null,
+      status: 'implemented',
     },
   ],
   errorCodes: [
