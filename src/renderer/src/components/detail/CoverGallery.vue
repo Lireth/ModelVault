@@ -170,7 +170,13 @@ function onPointerDown(e) {
   e.preventDefault()
   dragging.value = true
   dragStart = { x: e.clientX, y: e.clientY, tx: tx.value, ty: ty.value }
-  stageEl.value?.setPointerCapture?.(e.pointerId)
+  // 指针已释放（如 pointercancel 后的残留事件）时捕获会抛 NotFoundError，
+  // 仅降级为无捕获拖拽，不中断手势
+  try {
+    stageEl.value?.setPointerCapture?.(e.pointerId)
+  } catch {
+    /* 忽略：浏览器不支持或指针已失效 */
+  }
 }
 
 function onPointerMove(e) {
