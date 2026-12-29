@@ -2148,7 +2148,7 @@ dependencies = [
 
 [[package]]
 name = "modelvault-core"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "crc32fast",
  "dunce",
@@ -2165,7 +2165,7 @@ dependencies = [
 
 [[package]]
 name = "modelvault-desktop"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "base64 0.23.1",
  "modelvault-core",
@@ -2187,7 +2187,7 @@ dependencies = [
 
 [[package]]
 name = "modelvault-ipc"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "serde",
  "serde_json",

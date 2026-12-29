@@ -1,6 +1,6 @@
 [package]
 name = "modelvault-core"
-version = "0.9.0"
+version = "0.10.0"
 description = "ModelVault 业务核心层（纯 Rust，不依赖 Tauri）"
 edition = "2021"
 license = "GPL-3.0"
