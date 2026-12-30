@@ -33,3 +33,6 @@ coverage/
 # 注意：src-tauri/icons/icon.ico（应用图标）、src-tauri/tauri.conf.json（打包配置）
 # 与 .npmrc（registry，lock resolved 与其一致）必须入库，否则干净环境下构建/
 # 发布流水线不可复现。
+
+# 宣传片
+promo-video/
