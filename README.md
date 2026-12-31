@@ -191,7 +191,7 @@ ModelVault/
 │       ├── media/                # mvimg / civimg 自定义协议与媒体运行时
 │       ├── platform/             # 对话框/剪贴板/Shell/进程/安全边界/系统信息
 │       ├── window/               # 无边框主窗口、窗口状态持久化、导航拦截、外链白名单
-│       ├── tasks.rs              # 目录监控、自动备份、哈希预热、渲染层心跳看门狗
+│       ├── tasks/                # 目录监控 / 自动备份 / 哈希预热 / 渲染层心跳看门狗（按运行时拆分）
 │       ├── logger.rs             # 按天日志（%APPDATA%\modelvault\logs）
 │       └── smoke.rs              # 真实可执行文件启动冒烟检查（MODELVAULT_SMOKE=1）
 ├── src/
