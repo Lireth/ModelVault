@@ -5,6 +5,7 @@ import {
   onMounted,
   onUnmounted,
   ref,
+  watch,
 } from 'vue'
 import TopBar from './components/TopBar.vue'
 import Sidebar from './components/Sidebar.vue'
@@ -38,6 +39,7 @@ import {
   state,
   toast,
 } from './store/appStore'
+import { setLocale } from './i18n'
 
 // 次要页面异步加载（OP-01）：设置页/统计页仅在打开时渲染，按需加载可显著
 // 缩减启动期首包解析与执行量。详情页保持同步引用——其 Teleport 骨架常驻，
@@ -62,6 +64,14 @@ const StatsPage = defineAsyncComponent(
  * 本文件保留：布局壳与页面互斥切换、扫描错误横幅、窗口级拖放兜底、
  * 应用初始化编排、快捷键与工具行的转接（Ctrl+F / Esc 所需的搜索框引用）。
  */
+
+// F5 界面语言：初始应用一次，此后随 state.settings.language 变更（启动加载 /
+// 保存设置 / 恢复备份 / 切换模型库）自动同步；切换语言触发依赖 t() 的视图重渲染。
+setLocale(state.settings.language)
+watch(
+  () => state.settings.language,
+  (lang) => setLocale(lang),
+)
 
 const toolbarRef = ref(null)
 // .content-scroll 滚动区引用：驱动返回顶部按钮的显隐与滚动复位

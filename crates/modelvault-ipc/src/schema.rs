@@ -211,6 +211,7 @@ fn build_registry() -> HashMap<&'static str, Rule> {
                 ("proxyUrl", s(MAX_PROXY_URL_LEN)),
                 ("toolDir", s(MAX_LIBRARY_PATH_LENGTH)),
                 ("theme", s(16)),
+                ("language", s(16)),
                 ("accentColor", s(32)),
                 ("cardSize", s(16)),
                 ("viewMode", s(16)),

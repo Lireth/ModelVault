@@ -9,6 +9,9 @@ import {
   state,
   viewSummary,
 } from '../../store/appStore'
+import { useI18n } from '../../i18n'
+
+const { t } = useI18n()
 
 /**
  * 侧栏「智能视图」板块（OPT-01 自 Sidebar.vue 按域拆出）：
@@ -56,21 +59,21 @@ function onViewNameEsc(e) {
 
 <template>
   <div class="side-section views-section">
-    <h3>智能视图</h3>
+    <h3>{{ t('sidebar.views.heading') }}</h3>
     <ul v-if="savedViews.length" class="view-list">
       <li v-for="v in savedViews" :key="v.id">
         <button
           class="view-item"
           :class="{ active: v.id === activeSavedViewId }"
-          :title="`${viewSummary(v)}（点击应用）`"
+          :title="t('sidebar.views.applyTitle', { summary: viewSummary(v) })"
           @click="applySavedView(v.id)"
         >
           <span class="view-name">{{ v.name }}</span>
         </button>
         <button
           class="view-remove"
-          title="删除该视图（不影响筛选状态）"
-          :aria-label="`删除视图 ${v.name}`"
+          :title="t('sidebar.views.removeTitle')"
+          :aria-label="t('sidebar.views.removeAria', { name: v.name })"
           @click="deleteSavedView(v.id)"
         >
           ✕
@@ -83,7 +86,7 @@ function onViewNameEsc(e) {
         v-model="viewName"
         type="text"
         maxlength="30"
-        placeholder="视图名称…"
+        :placeholder="t('sidebar.views.namePlaceholder')"
         spellcheck="false"
         @keydown.enter="onViewNameEnter"
         @keydown.esc="onViewNameEsc"
@@ -94,19 +97,21 @@ function onViewNameEsc(e) {
           :disabled="savingBusy"
           @click="onSaveViewConfirm"
         >
-          保存
+          {{ t('sidebar.views.saveBtn') }}
         </button>
-        <button class="btn" @click="cancelSaveView">取消</button>
+        <button class="btn" @click="cancelSaveView">
+          {{ t('sidebar.views.cancelBtn') }}
+        </button>
       </div>
     </div>
     <button
       v-else
       class="btn view-save-btn"
       :disabled="!state.folder"
-      title="将当前搜索 / 分类 / 收藏 / 排序组合保存为视图，便于一键切换"
+      :title="t('sidebar.views.saveTitle')"
       @click="startSaveView"
     >
-      保存当前筛选为视图
+      {{ t('sidebar.views.saveCurrent') }}
     </button>
   </div>
 </template>

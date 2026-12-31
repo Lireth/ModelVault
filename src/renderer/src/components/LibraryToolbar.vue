@@ -18,6 +18,8 @@ import {
 import SearchSyntaxAssist from './SearchSyntaxAssist.vue'
 import { useEscStack } from '../composables/useEscStack'
 import { useSearchInput } from '../composables/useSearchInput'
+import { useI18n } from '../i18n'
+import { enumLabel } from '../i18n/labels'
 
 /**
  * 库视图顶部工具行（O-5 自 App.vue 拆出）：
@@ -30,6 +32,7 @@ import { useSearchInput } from '../composables/useSearchInput'
  * 见 store/search-syntax.js。
  */
 
+const { t } = useI18n()
 const { searchInput, searchFieldEl, clearSearch } = useSearchInput()
 
 /** 切换排序方式：立即生效并静默持久化，重启后保持用户选择（F15：与列表表头共用 store 实现） */
@@ -198,7 +201,7 @@ defineExpose({ searchFieldEl, clearSearch })
         ref="searchFieldEl"
         v-model="searchInput"
         type="text"
-        placeholder="搜索名称 / 备注 / 触发词…（支持 base: tag: size:>1gb score:>=4 语法）"
+        :placeholder="t('toolbar.searchPlaceholder')"
         spellcheck="false"
         autocomplete="off"
         role="combobox"
@@ -212,8 +215,8 @@ defineExpose({ searchFieldEl, clearSearch })
       <button
         class="search-help"
         :class="{ active: syntaxHelpOpen }"
-        title="搜索语法帮助"
-        aria-label="搜索语法帮助"
+        :title="t('toolbar.syntaxHelp')"
+        :aria-label="t('toolbar.syntaxHelp')"
         :aria-expanded="syntaxHelpOpen"
         @click="toggleSyntaxHelp"
       >
@@ -237,7 +240,8 @@ defineExpose({ searchFieldEl, clearSearch })
       <button
         v-if="searchInput"
         class="search-clear"
-        title="清空搜索"
+        :title="t('toolbar.clearSearch')"
+        :aria-label="t('toolbar.clearSearch')"
         @click="clearSearch"
       >
         <svg
@@ -265,14 +269,18 @@ defineExpose({ searchFieldEl, clearSearch })
     </div>
 
     <!-- 统计与快捷筛选（原结果栏）：与搜索框/排序同一行，减少纵向占用 -->
-    <span class="muted result-count"
-      >共 {{ filteredModels.length }} 个模型</span
-    >
+    <span class="muted result-count">{{
+      t('toolbar.resultCount', { count: filteredModels.length })
+    }}</span>
     <!-- 收藏筛选：仅显示收藏的模型 -->
     <button
       class="fav-filter"
       :class="{ active: state.showFavoritesOnly }"
-      :title="state.showFavoritesOnly ? '显示全部模型' : '仅显示收藏的模型'"
+      :title="
+        state.showFavoritesOnly
+          ? t('toolbar.showAll')
+          : t('toolbar.favoritesOnly')
+      "
       @click="state.showFavoritesOnly = !state.showFavoritesOnly"
     >
       <svg
@@ -289,14 +297,16 @@ defineExpose({ searchFieldEl, clearSearch })
           d="M12 3.6l2.5 5.2 5.7.7-4.2 3.9 1.1 5.6L12 16.1 6.9 19l1.1-5.6-4.2-3.9 5.7-.7z"
         />
       </svg>
-      收藏
+      {{ t('toolbar.favorites') }}
     </button>
     <!-- 多选模式开关（E4） -->
     <button
       class="fav-filter"
       :class="{ active: state.multiSelect.active }"
       :title="
-        state.multiSelect.active ? '退出多选模式' : '进入多选模式，批量管理模型'
+        state.multiSelect.active
+          ? t('toolbar.exitMultiSelect')
+          : t('toolbar.enterMultiSelect')
       "
       @click="toggleMultiSelectMode"
     >
@@ -316,14 +326,14 @@ defineExpose({ searchFieldEl, clearSearch })
           stroke-linejoin="round"
         />
       </svg>
-      多选
+      {{ t('toolbar.multiSelect') }}
     </button>
 
-    <div class="sort-select" title="排序方式">
-      <span class="sort-label">排序</span>
+    <div class="sort-select" :title="t('toolbar.sortBy')">
+      <span class="sort-label">{{ t('toolbar.sortLabel') }}</span>
       <select :value="state.sortBy" @change="onSortChange">
         <option v-for="s in SORT_OPTIONS" :key="s.key" :value="s.key">
-          {{ s.label }}
+          {{ enumLabel('sort', s.key, s.label) }}
         </option>
       </select>
       <button
@@ -331,10 +341,10 @@ defineExpose({ searchFieldEl, clearSearch })
         :disabled="!sortDirEnabled"
         :title="
           !sortDirEnabled
-            ? '该排序为固定方向（收藏/高分在前），不支持切换'
+            ? t('toolbar.sortFixed')
             : state.sortAsc
-              ? '当前升序，点击切换为降序'
-              : '当前降序，点击切换为升序'
+              ? t('toolbar.sortAsc')
+              : t('toolbar.sortDesc')
         "
         @click="onSortDirChange"
       >
@@ -374,11 +384,13 @@ defineExpose({ searchFieldEl, clearSearch })
       class="view-toggle"
       :title="
         state.viewMode === 'grid'
-          ? '当前网格视图，点击切换为列表视图'
-          : '当前列表视图，点击切换为网格视图'
+          ? t('toolbar.viewGridTip')
+          : t('toolbar.viewListTip')
       "
       :aria-label="
-        state.viewMode === 'grid' ? '切换为列表视图' : '切换为网格视图'
+        state.viewMode === 'grid'
+          ? t('toolbar.switchToList')
+          : t('toolbar.switchToGrid')
       "
       @click="onToggleViewMode"
     >

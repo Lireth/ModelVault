@@ -22,6 +22,7 @@ pub const MAX_WARMUP_CONCURRENCY: i64 = 4;
 pub const AUTO_WARMUP_CONCURRENCY: i64 = 0;
 
 const VALID_THEMES: &[&str] = &["dark", "light", "system"];
+const VALID_LANGUAGES: &[&str] = &["zh-CN", "en-US"];
 const CARD_SIZE_KEYS: &[&str] = &["compact", "normal", "large"];
 const VIEW_MODE_KEYS: &[&str] = &["grid", "list"];
 const HASH_WARMUP_KEYS: &[&str] = &["candidates", "full", "off"];
@@ -47,6 +48,7 @@ pub fn default_settings() -> Map<String, Value> {
     map.insert("autoScan".into(), json!(true));
     map.insert("excludeDirs".into(), json!([]));
     map.insert("theme".into(), json!("system"));
+    map.insert("language".into(), json!("zh-CN"));
     map.insert("accentColor".into(), json!("blue"));
     map.insert("cardSize".into(), json!("normal"));
     map.insert("viewMode".into(), json!("grid"));
@@ -423,6 +425,13 @@ pub fn normalize_library_settings(raw: &Value) -> Map<String, Value> {
         .unwrap_or("system")
         .to_string();
     out.insert("theme".into(), json!(theme));
+    let language = obj
+        .get("language")
+        .and_then(|v| v.as_str())
+        .filter(|s| VALID_LANGUAGES.contains(s))
+        .unwrap_or("zh-CN")
+        .to_string();
+    out.insert("language".into(), json!(language));
     out.insert(
         "accentColor".into(),
         json!(normalize_accent_color(obj.get("accentColor"))),
@@ -668,12 +677,30 @@ mod tests {
     fn defaults_match_legacy() {
         let defaults = default_settings();
         assert_eq!(defaults["theme"], "system");
+        assert_eq!(defaults["language"], "zh-CN");
         assert_eq!(defaults["scanExtensions"].as_array().unwrap().len(), 5);
         assert_eq!(defaults["hashWarmupConcurrency"], 0);
         let lib = default_library_settings();
         assert!(lib.get("modelsFolder").is_none());
         let boot = default_bootstrap_settings();
         assert_eq!(boot["modelsFolder"], "");
+    }
+
+    #[test]
+    fn normalizes_language_to_supported_locales() {
+        let en = normalize_settings(&json!({ "language": "en-US" }));
+        assert_eq!(en["language"], "en-US");
+        let zh = normalize_settings(&json!({ "language": "zh-CN" }));
+        assert_eq!(zh["language"], "zh-CN");
+        // 非法/缺失/非字符串统一回退简体中文（默认语言）
+        for raw in [
+            json!({ "language": "fr-FR" }),
+            json!({ "language": 1 }),
+            json!({}),
+        ] {
+            let normalized = normalize_settings(&raw);
+            assert_eq!(normalized["language"], "zh-CN");
+        }
     }
 
     #[test]

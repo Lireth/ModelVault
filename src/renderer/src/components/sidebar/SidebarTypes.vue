@@ -1,5 +1,9 @@
 <script setup>
 import { MODEL_TYPES, state, typeCounts } from '../../store/appStore'
+import { useI18n } from '../../i18n'
+import { enumLabel } from '../../i18n/labels'
+
+const { t } = useI18n()
 
 /**
  * 侧栏「分类」板块（OPT-01 自 Sidebar.vue 按域拆出）：
@@ -13,7 +17,7 @@ function selectType(key) {
 
 <template>
   <div class="side-section">
-    <h3>分类</h3>
+    <h3>{{ t('sidebar.types.heading') }}</h3>
     <ul class="type-list">
       <li>
         <button
@@ -22,19 +26,21 @@ function selectType(key) {
           @click="selectType('all')"
         >
           <span class="type-dot all-dot"></span>
-          <span class="type-label">全部</span>
+          <span class="type-label">{{ t('common.all') }}</span>
           <span class="type-count">{{ typeCounts.all }}</span>
         </button>
       </li>
-      <li v-for="t in MODEL_TYPES" :key="t.key">
+      <li v-for="item in MODEL_TYPES" :key="item.key">
         <button
           class="type-item"
-          :class="{ active: state.typeFilter === t.key }"
-          @click="selectType(t.key)"
+          :class="{ active: state.typeFilter === item.key }"
+          @click="selectType(item.key)"
         >
-          <span class="type-dot" :style="{ background: t.color }"></span>
-          <span class="type-label">{{ t.label }}</span>
-          <span class="type-count">{{ typeCounts[t.key] || 0 }}</span>
+          <span class="type-dot" :style="{ background: item.color }"></span>
+          <span class="type-label">{{
+            enumLabel('types', item.key, item.label)
+          }}</span>
+          <span class="type-count">{{ typeCounts[item.key] || 0 }}</span>
         </button>
       </li>
     </ul>

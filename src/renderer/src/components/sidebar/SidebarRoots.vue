@@ -1,6 +1,9 @@
 <script setup>
 import { computed } from 'vue'
 import { removeRoot, state, switchRoot } from '../../store/appStore'
+import { useI18n } from '../../i18n'
+
+const { t } = useI18n()
 
 /**
  * 侧栏「模型库」板块（OPT-01 自 Sidebar.vue 按域拆出）：
@@ -33,7 +36,7 @@ function isRootMissing(f) {
 
 <template>
   <div v-if="otherRoots.length" class="side-section">
-    <h3>模型库</h3>
+    <h3>{{ t('sidebar.roots.heading') }}</h3>
     <ul class="root-list">
       <li v-for="f in otherRoots" :key="f">
         <button
@@ -41,8 +44,8 @@ function isRootMissing(f) {
           :class="{ 'root-offline': isRootMissing(f) }"
           :title="
             isRootMissing(f)
-              ? `${f}（文件夹不可用——点击切换后可重新定位）`
-              : `${f}（点击切换）`
+              ? t('sidebar.roots.entryMissing', { folder: f })
+              : t('sidebar.roots.entrySwitch', { folder: f })
           "
           @click="switchRoot(f)"
         >
@@ -54,8 +57,8 @@ function isRootMissing(f) {
         </button>
         <button
           class="root-remove"
-          title="从模型库列表移除（磁盘数据不受影响）"
-          :aria-label="`将模型库 ${rootName(f)} 从列表移除`"
+          :title="t('sidebar.roots.removeTitle')"
+          :aria-label="t('sidebar.roots.removeAria', { name: rootName(f) })"
           @click="removeRoot(f)"
         >
           ✕

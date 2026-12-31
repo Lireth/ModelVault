@@ -10,6 +10,7 @@ import {
   scanModels,
   state,
 } from '../store/appStore'
+import { useI18n } from '../i18n'
 
 /**
  * 侧栏编排壳（OPT-01 拆分）：
@@ -21,8 +22,10 @@ import {
  * 窄屏 960px 断点与 TopBar.vue 联动，各子组件自带同断点隐藏规则。
  */
 
+const { t } = useI18n()
+
 const folderName = computed(() => {
-  if (!state.folder) return '未选择文件夹'
+  if (!state.folder) return t('sidebar.noFolder')
   const parts = state.folder.split(/[\\/]/).filter(Boolean)
   return parts[parts.length - 1] || state.folder
 })
@@ -35,12 +38,19 @@ function onScanClick() {
 <template>
   <aside class="sidebar">
     <div class="side-section">
-      <h3>模型文件夹</h3>
-      <div class="folder-box" :title="state.folder || '点击顶栏「选择文件夹」'">
+      <h3>{{ t('sidebar.modelFolder') }}</h3>
+      <div
+        class="folder-box"
+        :title="state.folder || t('sidebar.chooseFolderHint')"
+      >
         <span class="folder-name">{{ folderName }}</span>
         <span v-if="state.lastScan" class="folder-stat">
-          {{ state.lastScan.count }} 个模型 ·
-          {{ (state.lastScan.durationMs / 1000).toFixed(1) }}s
+          {{
+            t('sidebar.folderStat', {
+              count: state.lastScan.count,
+              secs: (state.lastScan.durationMs / 1000).toFixed(1),
+            })
+          }}
         </span>
       </div>
     </div>
@@ -50,18 +60,18 @@ function onScanClick() {
       <div class="action-grid">
         <button
           class="btn action-btn"
-          title="重新扫描当前模型文件夹"
+          :title="t('sidebar.rescanTitle')"
           :disabled="state.scanning || !state.folder"
           @click="onScanClick"
         >
-          {{ state.scanning ? '扫描中…' : '重新扫描' }}
+          {{ state.scanning ? t('sidebar.scanning') : t('sidebar.rescan') }}
         </button>
         <button
           class="btn action-btn"
-          title="选择模型文件夹"
+          :title="t('sidebar.chooseFolderTitle')"
           @click="chooseFolder"
         >
-          选择文件夹
+          {{ t('sidebar.chooseFolder') }}
         </button>
       </div>
     </div>
@@ -77,11 +87,19 @@ function onScanClick() {
 
     <!-- 底部页面入口：统计页 + 设置页（同占内容区，互斥打开） -->
     <div class="page-entry">
-      <button class="btn stats-btn" title="查看库统计" @click="openStats">
-        统计
+      <button
+        class="btn stats-btn"
+        :title="t('sidebar.viewStatsTitle')"
+        @click="openStats"
+      >
+        {{ t('sidebar.stats') }}
       </button>
-      <button class="btn settings-btn" title="打开设置" @click="openSettings">
-        设置
+      <button
+        class="btn settings-btn"
+        :title="t('sidebar.settingsTitle')"
+        @click="openSettings"
+      >
+        {{ t('sidebar.settings') }}
       </button>
     </div>
   </aside>

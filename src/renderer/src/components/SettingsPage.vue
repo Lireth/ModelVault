@@ -17,6 +17,7 @@ import {
   state,
   toast,
 } from '../store/appStore'
+import { useI18n } from '../i18n'
 
 /**
  * 设置页编排壳（O-4 拆分；OPT-01 板块组件化）：
@@ -36,6 +37,7 @@ import {
  */
 
 const { form, fillForm, onCancel, parseExcludeDirs } = useSettingsForm()
+const { t } = useI18n()
 
 const saving = ref(false)
 
@@ -147,15 +149,15 @@ async function onSave() {
     state.sortBy = form.sortBy
     const rescanNeeded = excludeChanged || scanChanged || hashWarmupChanged
     const rescanReason = excludeChanged
-      ? `排除 ${excludeDirs.length} 个目录`
+      ? t('settings.reasonExcluded', { count: excludeDirs.length })
       : scanChanged
-        ? '扫描类型已更新'
-        : '哈希预热策略已更新'
+        ? t('settings.reasonScan')
+        : t('settings.reasonWarmup')
     toast(
       'success',
       rescanNeeded
-        ? `设置已保存（${rescanReason}），正在重新扫描`
-        : '设置已保存',
+        ? t('settings.savedRescan', { reason: rescanReason })
+        : t('settings.saved'),
     )
     // 扫描规则（排除目录/文件类型）或哈希策略变化且已设置模型文件夹时，
     // 自动重新扫描：使规则/预热策略立即生效（哈希策略依赖本次扫描的模型体积）
@@ -164,7 +166,7 @@ async function onSave() {
     }
     closeSettings()
   } catch (err) {
-    toast('error', `保存设置失败: ${err.message}`)
+    toast('error', t('settings.saveFailed', { message: err.message }))
   } finally {
     saving.value = false
   }
@@ -174,8 +176,13 @@ async function onSave() {
 <template>
   <div v-if="state.settingsOpen" class="settings-page">
     <header class="settings-header">
-      <h2>设置</h2>
-      <button class="wc-btn" title="关闭设置页面" @click="onCancel">
+      <h2>{{ t('settings.title') }}</h2>
+      <button
+        class="wc-btn"
+        :title="t('settings.closeTitle')"
+        :aria-label="t('settings.closeTitle')"
+        @click="onCancel"
+      >
         <svg
           viewBox="0 0 16 16"
           width="12"
@@ -222,7 +229,7 @@ async function onSave() {
     <!-- 关闭入口统一为右上角「×」（与 ESC 同一脏保护入口），底部仅保留保存 -->
     <footer class="settings-footer">
       <button class="btn btn-primary" :disabled="saving" @click="onSave">
-        保存
+        {{ t('settings.save') }}
       </button>
     </footer>
 

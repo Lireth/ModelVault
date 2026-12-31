@@ -3,6 +3,7 @@ import { onBeforeUnmount, onMounted, ref } from 'vue'
 import { chooseFolder, scanModels, state } from '../store/appStore'
 import { useEscStack } from '../composables/useEscStack'
 import { isTauriRuntime } from '../api/platform'
+import { useI18n } from '../i18n'
 import {
   closeMainWindow,
   minimizeMainWindow,
@@ -18,6 +19,7 @@ import {
  */
 
 /** 下拉菜单根元素（判断指针事件是否来自菜单外部） */
+const { t } = useI18n()
 const menuRoot = ref(null)
 /** 菜单开合状态 */
 const menuOpen = ref(false)
@@ -95,7 +97,8 @@ onBeforeUnmount(() => {
     <div ref="menuRoot" class="narrow-actions">
       <button
         class="wc-btn narrow-actions-btn"
-        title="更多操作"
+        :title="t('topbar.moreActions')"
+        :aria-label="t('topbar.moreActions')"
         aria-haspopup="true"
         :aria-expanded="menuOpen"
         @click="toggleMenu"
@@ -117,19 +120,19 @@ onBeforeUnmount(() => {
         <button
           class="menu-item"
           role="menuitem"
-          title="重新扫描当前模型文件夹"
+          :title="t('sidebar.rescanTitle')"
           :disabled="state.scanning || !state.folder"
           @click="onRescan"
         >
-          {{ state.scanning ? '扫描中…' : '重新扫描' }}
+          {{ state.scanning ? t('sidebar.scanning') : t('sidebar.rescan') }}
         </button>
         <button
           class="menu-item"
           role="menuitem"
-          title="选择模型文件夹"
+          :title="t('sidebar.chooseFolderTitle')"
           @click="onChooseFolder"
         >
-          选择文件夹
+          {{ t('sidebar.chooseFolder') }}
         </button>
       </div>
     </div>
@@ -138,8 +141,8 @@ onBeforeUnmount(() => {
     <div v-if="isTauri" class="tauri-window-controls">
       <button
         class="wc-btn tauri-win-btn"
-        title="最小化"
-        aria-label="最小化"
+        :title="t('topbar.minimize')"
+        :aria-label="t('topbar.minimize')"
         @click="onMinimizeWindow"
       >
         <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
@@ -148,8 +151,8 @@ onBeforeUnmount(() => {
       </button>
       <button
         class="wc-btn tauri-win-btn"
-        title="最大化 / 还原"
-        aria-label="最大化或还原"
+        :title="t('topbar.maximizeRestore')"
+        :aria-label="t('topbar.maximizeOrRestore')"
         @click="onToggleMaximizeWindow"
       >
         <svg
@@ -166,8 +169,8 @@ onBeforeUnmount(() => {
       </button>
       <button
         class="wc-btn tauri-win-btn tauri-win-close"
-        title="关闭"
-        aria-label="关闭"
+        :title="t('topbar.close')"
+        :aria-label="t('topbar.close')"
         @click="onCloseWindow"
       >
         <svg

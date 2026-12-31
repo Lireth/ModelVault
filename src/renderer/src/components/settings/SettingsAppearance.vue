@@ -1,6 +1,23 @@
 <script setup>
 import { ACCENT_PRESETS, CUSTOM_ACCENT_RE } from '../../constants/accents'
 import { CARD_SIZE_OPTIONS, SORT_OPTIONS } from '../../store/appStore'
+import { useI18n } from '../../i18n'
+import { enumLabel } from '../../i18n/labels'
+
+const { t } = useI18n()
+
+/** 语言选项（F5）：语言名称以本族语展示，不随界面语言翻译 */
+const LANGUAGE_OPTIONS = [
+  { key: 'zh-CN', label: '简体中文' },
+  { key: 'en-US', label: 'English' },
+]
+
+/** 主题分段选项（F5）：label 走词典，随界面语言切换 */
+const THEME_OPTIONS = [
+  { key: 'dark', labelKey: 'appearance.themeDark' },
+  { key: 'light', labelKey: 'appearance.themeLight' },
+  { key: 'system', labelKey: 'appearance.themeSystem' },
+]
 
 /**
  * 设置页「外观」板块（OPT-01 自 SettingsPage.vue 按域拆出）：
@@ -16,29 +33,43 @@ defineProps({
 </script>
 
 <template>
-  <h3>外观</h3>
+  <h3>{{ t('appearance.heading') }}</h3>
   <div class="settings-group">
+    <!-- 界面语言（F5 中英双语）：选项名以本族语展示，保存后由 App 监听应用 -->
     <div class="setting-row">
       <div class="setting-info">
-        <span class="setting-title">主题</span>
-        <span class="setting-desc"
-          >界面配色方案，跟随系统时随系统亮暗自动切换</span
-        >
+        <span class="setting-title">{{ t('appearance.languageTitle') }}</span>
+        <span class="setting-desc">{{ t('appearance.languageDesc') }}</span>
       </div>
       <div class="seg-group">
         <button
-          v-for="t in [
-            { key: 'dark', label: '深色' },
-            { key: 'light', label: '浅色' },
-            { key: 'system', label: '跟随系统' },
-          ]"
-          :key="t.key"
+          v-for="opt in LANGUAGE_OPTIONS"
+          :key="opt.key"
           type="button"
           class="seg-btn"
-          :class="{ active: form.theme === t.key }"
-          @click="form.theme = t.key"
+          :class="{ active: form.language === opt.key }"
+          @click="form.language = opt.key"
         >
-          {{ t.label }}
+          {{ opt.label }}
+        </button>
+      </div>
+    </div>
+
+    <div class="setting-row">
+      <div class="setting-info">
+        <span class="setting-title">{{ t('appearance.themeTitle') }}</span>
+        <span class="setting-desc">{{ t('appearance.themeDesc') }}</span>
+      </div>
+      <div class="seg-group">
+        <button
+          v-for="opt in THEME_OPTIONS"
+          :key="opt.key"
+          type="button"
+          class="seg-btn"
+          :class="{ active: form.theme === opt.key }"
+          @click="form.theme = opt.key"
+        >
+          {{ t(opt.labelKey) }}
         </button>
       </div>
     </div>
@@ -46,8 +77,8 @@ defineProps({
     <!-- 强调色：预设色板 + 自定义取色（实时预览，保存后持久化） -->
     <div class="setting-row">
       <div class="setting-info">
-        <span class="setting-title">强调色</span>
-        <span class="setting-desc">按钮、选中态、光晕等界面强调元素的颜色</span>
+        <span class="setting-title">{{ t('appearance.accentTitle') }}</span>
+        <span class="setting-desc">{{ t('appearance.accentDesc') }}</span>
       </div>
       <div class="accent-group">
         <button
@@ -56,8 +87,12 @@ defineProps({
           type="button"
           class="accent-swatch"
           :class="{ active: form.accentColor === a.key }"
-          :title="a.label"
-          :aria-label="`强调色 ${a.label}`"
+          :title="enumLabel('accent', a.key, a.label)"
+          :aria-label="
+            t('appearance.accentAria', {
+              label: enumLabel('accent', a.key, a.label),
+            })
+          "
           :style="{
             background: `linear-gradient(135deg, ${a.dark.accent}, ${a.dark.accent2})`,
           }"
@@ -68,14 +103,14 @@ defineProps({
           :class="{ active: CUSTOM_ACCENT_RE.test(form.accentColor) }"
           :title="
             CUSTOM_ACCENT_RE.test(form.accentColor)
-              ? `自定义 ${form.accentColor}`
-              : '自定义颜色'
+              ? t('appearance.accentCustomTitle', { color: form.accentColor })
+              : t('appearance.accentCustom')
           "
         >
           <input
             v-model="form.accentColor"
             type="color"
-            aria-label="自定义强调色"
+            :aria-label="t('appearance.accentCustomAria')"
           />
         </label>
       </div>
@@ -83,8 +118,8 @@ defineProps({
 
     <div class="setting-row">
       <div class="setting-info">
-        <span class="setting-title">卡片尺寸</span>
-        <span class="setting-desc">首页模型网格的卡片大小</span>
+        <span class="setting-title">{{ t('appearance.cardSizeTitle') }}</span>
+        <span class="setting-desc">{{ t('appearance.cardSizeDesc') }}</span>
       </div>
       <div class="seg-group">
         <button
@@ -95,15 +130,17 @@ defineProps({
           :class="{ active: form.cardSize === c.key }"
           @click="form.cardSize = c.key"
         >
-          {{ c.label }}
+          {{ enumLabel('cardSize', c.key, c.label) }}
         </button>
       </div>
     </div>
 
     <div class="setting-row">
       <div class="setting-info">
-        <span class="setting-title">默认排序方式</span>
-        <span class="setting-desc">打开应用后模型列表的排序方式</span>
+        <span class="setting-title">{{
+          t('appearance.defaultSortTitle')
+        }}</span>
+        <span class="setting-desc">{{ t('appearance.defaultSortDesc') }}</span>
       </div>
       <div class="seg-group">
         <button
@@ -114,31 +151,31 @@ defineProps({
           :class="{ active: form.sortBy === s.key }"
           @click="form.sortBy = s.key"
         >
-          {{ s.label }}
+          {{ enumLabel('sort', s.key, s.label) }}
         </button>
       </div>
     </div>
 
     <label class="setting-row switch-row">
       <div class="setting-info">
-        <span class="setting-title">显示文件大小</span>
-        <span class="setting-desc">在卡片上显示模型文件大小</span>
+        <span class="setting-title">{{ t('appearance.showSizeTitle') }}</span>
+        <span class="setting-desc">{{ t('appearance.showSizeDesc') }}</span>
       </div>
       <input v-model="form.showSize" type="checkbox" class="switch" />
     </label>
 
     <label class="setting-row switch-row">
       <div class="setting-info">
-        <span class="setting-title">显示修改日期</span>
-        <span class="setting-desc">在卡片上显示模型文件修改日期</span>
+        <span class="setting-title">{{ t('appearance.showMtimeTitle') }}</span>
+        <span class="setting-desc">{{ t('appearance.showMtimeDesc') }}</span>
       </div>
       <input v-model="form.showMtime" type="checkbox" class="switch" />
     </label>
 
     <label class="setting-row switch-row">
       <div class="setting-info">
-        <span class="setting-title">显示推荐参数</span>
-        <span class="setting-desc">在卡片底部显示已填写的推荐参数摘要</span>
+        <span class="setting-title">{{ t('appearance.showParamsTitle') }}</span>
+        <span class="setting-desc">{{ t('appearance.showParamsDesc') }}</span>
       </div>
       <input v-model="form.showParams" type="checkbox" class="switch" />
     </label>

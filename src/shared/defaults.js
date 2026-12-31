@@ -15,6 +15,10 @@ export const DEFAULT_SETTINGS = Object.freeze({
   // 默认跟随系统：首次打开未设置文件夹、文件夹路径丢失/损坏等重置状态下
   // 库设置均回退到此默认值，避免在系统为浅色时突兀地以深色启动。
   theme: 'system',
+  // 界面语言（F5 中英双语）：zh-CN 简体中文（默认，与既有界面逐字一致）/
+  // en-US English。随库设置保存在 .modelvault/settings.json，切换后由渲染层
+  // 应用（主进程仅负责规范化与持久化）。
+  language: 'zh-CN',
   // 强调色：预设 key（渲染层 constants/accents.js）或 #rrggbb 自定义色
   accentColor: 'blue',
   cardSize: 'normal',
@@ -113,6 +117,7 @@ export const SETTINGS_FORM_FIELDS = Object.freeze([
   { key: 'autoRescan', kind: 'boolean', defaultWhenMissing: false },
   { key: 'excludeText', source: 'excludeDirs', kind: 'text' },
   { key: 'theme', kind: 'string', fallback: 'dark' },
+  { key: 'language', kind: 'string', fallback: 'zh-CN' },
   { key: 'accentColor', kind: 'string', fallback: 'blue' },
   { key: 'cardSize', kind: 'string', fallback: 'normal' },
   { key: 'sortBy', kind: 'string', fallback: 'name' },

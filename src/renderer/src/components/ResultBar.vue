@@ -14,6 +14,10 @@ import {
   visibleModels,
   visibleTags,
 } from '../store/appStore'
+import { useI18n } from '../i18n'
+import { enumLabel } from '../i18n/labels'
+
+const { t } = useI18n()
 
 /**
  * 结果栏筛选 chips（O-5 自 App.vue 拆出，FEAT-1/F-2/F-5）：
@@ -32,7 +36,7 @@ const suspectCount = computed(() =>
 /** 重复清理：每组保留最优一份，冗余副本加入多选，交由用户复核后批量删除 */
 function onSelectRedundant() {
   const n = selectRedundantDuplicates()
-  if (n > 0) toast('info', `已选中 ${n} 个冗余副本，复核后按 Delete 移入回收站`)
+  if (n > 0) toast('info', t('resultBar.selectRedundantToast', { count: n }))
 }
 
 /* ---------------- 多标签筛选（FEAT-01） ---------------- */
@@ -85,8 +89,8 @@ const tagLimitHint = computed(() => {
   const { total, options, limited, keyword } = tagOptionState.value
   if (!limited) return ''
   return keyword
-    ? `匹配 ${total} 个标签，仅显示前 ${options.length} 个，请继续输入缩小范围`
-    : `共 ${total} 个标签，显示前 ${options.length} 个，输入关键词检索全部`
+    ? t('resultBar.tagLimitSearch', { total, shown: options.length })
+    : t('resultBar.tagLimitQuick', { total, shown: options.length })
 })
 
 // 标签切换动作（多标签 AND 语义）的单一实现见 store/filter/tags.toggleTagFilter，
@@ -102,7 +106,9 @@ function clearTagFilters() {
 <template>
   <div class="result-bar">
     <span v-if="state.typeFilter !== 'all'" class="chip">
-      {{ typeInfo(state.typeFilter).label }}
+      {{
+        enumLabel('types', state.typeFilter, typeInfo(state.typeFilter).label)
+      }}
     </span>
     <!-- 重复筛选（FEAT-1）：仅显示与其他模型文件完全相同（SHA256 一致）的模型。
          哈希由后台预热渐进就绪，无可见重复项时隐藏入口 -->
@@ -112,8 +118,11 @@ function clearTagFilters() {
       :class="{ active: state.showDuplicatesOnly }"
       :title="
         state.showDuplicatesOnly
-          ? '显示全部模型'
-          : `仅显示重复模型（${duplicateCount} 个，冗余副本占 ${formatSize(duplicateWastedBytes)}）`
+          ? t('toolbar.showAll')
+          : t('resultBar.duplicatesOnly', {
+              count: duplicateCount,
+              size: formatSize(duplicateWastedBytes),
+            })
       "
       @click="state.showDuplicatesOnly = !state.showDuplicatesOnly"
     >
@@ -131,7 +140,7 @@ function clearTagFilters() {
         <rect x="8" y="8" width="12" height="12" rx="2" />
         <path d="M16 4H6a2 2 0 0 0-2 2v10" />
       </svg>
-      重复 {{ duplicateCount }}
+      {{ t('resultBar.duplicates', { count: duplicateCount }) }}
     </button>
     <!-- 疑似损坏筛选（FEAT-01）：只显示装饰阶段标记 suspect 的模型；
          与搜索语法 broken:yes 同语义，便于集中重新下载/替换坏文件 -->
@@ -141,8 +150,8 @@ function clearTagFilters() {
       :class="{ active: state.showSuspectOnly }"
       :title="
         state.showSuspectOnly
-          ? '显示全部模型'
-          : `仅显示疑似损坏模型（${suspectCount} 个：0 字节/头部不可解析/数据区截断）`
+          ? t('toolbar.showAll')
+          : t('resultBar.suspectOnly', { count: suspectCount })
       "
       @click="state.showSuspectOnly = !state.showSuspectOnly"
     >
@@ -161,29 +170,29 @@ function clearTagFilters() {
         <path d="M12 9v5" />
         <path d="M12 17h.01" />
       </svg>
-      疑似损坏 {{ suspectCount }}
+      {{ t('resultBar.suspect', { count: suspectCount }) }}
     </button>
     <!-- 重复清理（FEAT-1）：重复筛选开启时提供「保留最优、选中冗余」的一键辅助，
          交由既有批量删除（回收站）完成清理 -->
     <button
       v-if="state.showDuplicatesOnly && duplicateCount > 0"
       class="fav-filter"
-      title="每个重复组自动保留最优一份（评分高/已收藏/最新优先），其余加入多选待删除"
+      :title="t('resultBar.selectRedundantTitle')"
       @click="onSelectRedundant"
     >
-      选中冗余项
+      {{ t('resultBar.selectRedundant') }}
     </button>
     <!-- LoRA 分类筛选：仅选中 LoRA 分类时显示（即使筛选结果为空也保持可见） -->
     <label
       v-if="state.typeFilter === 'lora'"
       class="sort-select sub-filter"
-      title="按 LoRA 分类筛选"
+      :title="t('resultBar.subFilterTitle')"
     >
-      <span class="sort-label">分类</span>
+      <span class="sort-label">{{ t('resultBar.subFilterLabel') }}</span>
       <select v-model="state.subFilter">
-        <option value="">全部</option>
-        <option v-for="t in LORA_TAGS" :key="t.key" :value="t.key">
-          {{ t.label }}
+        <option value="">{{ t('common.all') }}</option>
+        <option v-for="item in LORA_TAGS" :key="item.key" :value="item.key">
+          {{ enumLabel('sub', item.key, item.label) }}
         </option>
       </select>
     </label>
@@ -194,13 +203,13 @@ function clearTagFilters() {
       v-if="state.typeFilter === 'lora' || state.typeFilter === 'checkpoint'"
       class="sort-select"
       :class="{ 'sub-filter': state.typeFilter !== 'lora' }"
-      title="按基底模型筛选"
+      :title="t('resultBar.baseFilterTitle')"
     >
-      <span class="sort-label">基底</span>
+      <span class="sort-label">{{ t('resultBar.baseFilterLabel') }}</span>
       <select v-model="state.baseFilter">
-        <option value="">全部</option>
+        <option value="">{{ t('common.all') }}</option>
         <option v-for="b in BASE_MODEL_FAMILIES" :key="b.key" :value="b.key">
-          {{ b.label }}
+          {{ enumLabel('base', b.key, b.label) }}
         </option>
       </select>
     </label>
@@ -219,11 +228,13 @@ function clearTagFilters() {
         :class="{ active: state.tagFilters.length > 0 }"
         :title="
           state.tagFilters.length > 0
-            ? `仅显示同时包含所选 ${state.tagFilters.length} 个标签的模型`
-            : '按标签筛选（可多选，同时包含）'
+            ? t('resultBar.tagNoMatchTitle', {
+                count: state.tagFilters.length,
+              })
+            : t('resultBar.tagFilterTitle')
         "
       >
-        标签
+        {{ t('resultBar.tagLabel') }}
         <span v-if="state.tagFilters.length" class="tag-filter-count">
           {{ state.tagFilters.length }}
         </span>
@@ -231,25 +242,27 @@ function clearTagFilters() {
       <div
         class="tag-pop"
         role="group"
-        aria-label="按标签筛选（多标签同时包含）"
+        :aria-label="t('resultBar.tagFilterAria')"
       >
         <input
           v-model="tagSearch"
           class="tag-search-input"
           type="search"
-          placeholder="搜索标签…"
+          :placeholder="t('resultBar.tagSearchPlaceholder')"
           maxlength="64"
           spellcheck="false"
-          aria-label="搜索标签后勾选筛选"
+          :aria-label="t('resultBar.tagSearchAria')"
         />
-        <p v-if="tagOptions.length === 0" class="tag-empty">没有匹配的标签</p>
-        <label v-for="t in tagOptions" :key="t" class="tag-option">
+        <p v-if="tagOptions.length === 0" class="tag-empty">
+          {{ t('resultBar.tagEmpty') }}
+        </p>
+        <label v-for="tag in tagOptions" :key="tag" class="tag-option">
           <input
             type="checkbox"
-            :checked="state.tagFilters.includes(t)"
-            @change="toggleTagFilter(t)"
+            :checked="state.tagFilters.includes(tag)"
+            @change="toggleTagFilter(tag)"
           />
-          <span class="tag-option-text">{{ t }}</span>
+          <span class="tag-option-text">{{ tag }}</span>
         </label>
         <p v-if="tagLimitHint" class="tag-options-hint">{{ tagLimitHint }}</p>
         <button
@@ -258,7 +271,7 @@ function clearTagFilters() {
           type="button"
           @click="clearTagFilters"
         >
-          清除标签筛选
+          {{ t('resultBar.clearTags') }}
         </button>
       </div>
     </details>
