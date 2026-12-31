@@ -1,18 +1,17 @@
 <script setup>
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useDialogFocus } from '../../composables/useDialogFocus'
+import { useGalleryViewer } from '../../composables/useGalleryViewer'
 import { coverImageUrl, state } from '../../store/appStore'
 
 /**
  * 全屏画廊模式：详情页预览图的全屏浏览层（Teleport 到 body）。
- * - 缩放：滚轮（以光标为锚点）/ 工具栏按钮 / 双击在适应与 2.5 倍间切换；
- * - 旋转：工具栏/`R`（`Shift+R` 反向）90° 步进——Civitai 示例图与用户
- *   截图存在方向错误的场景，旋转属查看态（不写回封面文件，切图复位）；
- * - 平移：左键拖拽（指针捕获，拖出窗口不丢手势），切换图片或复位时归零；
+ * - 缩放/平移/旋转（O8）：视口变换（滚轮/按钮/双击/拖拽/90° 步进）收敛于
+ *   composables/useGalleryViewer.js，本组件只负责图片切换与键盘映射；
  * - 切换：← → 方向键 / 两侧按钮，相邻图自动预加载避免白闪；
- * - 快捷键：Esc 关闭、Delete 删除当前、D 设为默认、+/-/0 缩放控制
- *   （Ctrl/Meta/Alt 组合键让位浏览器与系统，不触发画廊行为）；
- * - 键盘经 window 捕获阶段监听并阻断冒泡——Esc 不会穿透关闭详情页（F1），
+ * - 快捷键：Esc 关闭（模态栈派发）、Delete 删除当前、D 设为默认、+/-/0 缩放、
+ *   R 旋转（Shift+R 反向）；Ctrl/Meta/Alt 组合键让位浏览器与系统；
+ *   键盘经 window 捕获阶段监听并阻断冒泡——Esc 不会穿透关闭详情页（F1），
  *   删除确认层可见时整键让位（与详情页同一约定）；
  * - 焦点：挂载即记录触发元素并移入容器（useDialogFocus），Tab 在画廊控件内
  *   首末循环不穿透遮罩，关闭（卸载）时焦点归还触发元素；
@@ -27,6 +26,36 @@ const props = defineProps({
 })
 
 const emit = defineEmits(['close', 'set-default', 'delete'])
+
+/* ---------------- 焦点管理（O10：模态焦点陷阱 + 关闭归还触发元素） ---------------- */
+
+// 挂载即打开态：Esc 关闭经模态栈派发（P0-1），确认层位于栈顶时 LIFO 让位
+const {
+  containerRef: stageEl,
+  focusIn,
+  onContainerKeydown,
+} = useDialogFocus({
+  onClose: () => emit('close'),
+})
+
+/* ---------------- 缩放/平移/旋转（O8：视口变换收敛于 useGalleryViewer） ---------------- */
+
+const {
+  scale,
+  tx,
+  ty,
+  rotation,
+  dragging,
+  zoomLabel,
+  resetView,
+  rotate,
+  zoomAt,
+  onWheel,
+  onDblClick,
+  onPointerDown,
+  onPointerMove,
+  onPointerUp,
+} = useGalleryViewer(stageEl)
 
 /* ---------------- 当前图片与切换 ---------------- */
 
@@ -87,112 +116,9 @@ function preloadAround() {
   }
 }
 
-/* ---------------- 缩放与平移 ---------------- */
-
-const MIN_SCALE = 0.2
-const MAX_SCALE = 8
-const scale = ref(1)
-const tx = ref(0)
-const ty = ref(0)
-/** 查看态旋转角（0/90/180/270，顺时针为正）：切图与复位时归零 */
-const rotation = ref(0)
-const dragging = ref(false)
-
-function resetView() {
-  scale.value = 1
-  tx.value = 0
-  ty.value = 0
-  rotation.value = 0
-}
-
-/**
- * 90° 步进旋转（O8）：仅作用于查看态，不修改磁盘上的封面文件。
- * @param {number} step 方向（1 顺时针 / -1 逆时针）
- */
-function rotate(step) {
-  rotation.value = (rotation.value + step * 90 + 360) % 360
-}
-
-/** 工具栏状态文案（缩放百分比；有旋转时追加角度，避免模板内嵌条件文本） */
-const zoomLabel = computed(() => {
-  const pct = `${Math.round(scale.value * 100)}%`
-  return rotation.value ? `${pct} · ${rotation.value}°` : pct
-})
-
-/**
- * 以 (cx, cy)（相对舞台中心）为锚点缩放：锚点下的图像内容保持不动。
- * img 经 flex 居中、transform-origin 为元素中心，translate 在父坐标系
- * 作用于 scale 之后（CSS 变换右往左应用），故锚点公式成立。
- */
-function zoomAt(cx, cy, next) {
-  const clamped = Math.min(MAX_SCALE, Math.max(MIN_SCALE, next))
-  if (clamped === scale.value) return
-  const k = clamped / scale.value
-  tx.value = cx - (cx - tx.value) * k
-  ty.value = cy - (cy - ty.value) * k
-  scale.value = clamped
-}
-
-/** 事件位置换算为相对舞台中心的坐标 */
-function stagePoint(e) {
-  const rect = stageEl.value?.getBoundingClientRect()
-  if (!rect) return { cx: 0, cy: 0 }
-  return {
-    cx: e.clientX - (rect.left + rect.width / 2),
-    cy: e.clientY - (rect.top + rect.height / 2),
-  }
-}
-
-function onWheel(e) {
-  e.preventDefault()
-  const { cx, cy } = stagePoint(e)
-  zoomAt(cx, cy, scale.value * (e.deltaY < 0 ? 1.15 : 1 / 1.15))
-}
-
-/** 双击：适应（1x）与放大（2.5x，以光标为锚）互切 */
-function onDblClick(e) {
-  e.preventDefault()
-  if (scale.value > 1.01) {
-    resetView()
-  } else {
-    const { cx, cy } = stagePoint(e)
-    zoomAt(cx, cy, 2.5)
-  }
-}
-
-/* 拖拽平移（指针捕获：拖出窗口手势不中断） */
-let dragStart = null
-
-function onPointerDown(e) {
-  if (e.button !== 0) return
-  // 工具栏/导航按钮不启动拖拽（保留点击语义）
-  if (e.target.closest('.gallery-btn')) return
-  e.preventDefault()
-  dragging.value = true
-  dragStart = { x: e.clientX, y: e.clientY, tx: tx.value, ty: ty.value }
-  // 指针已释放（如 pointercancel 后的残留事件）时捕获会抛 NotFoundError，
-  // 仅降级为无捕获拖拽，不中断手势
-  try {
-    stageEl.value?.setPointerCapture?.(e.pointerId)
-  } catch {
-    /* 忽略：浏览器不支持或指针已失效 */
-  }
-}
-
-function onPointerMove(e) {
-  if (!dragStart) return
-  tx.value = dragStart.tx + (e.clientX - dragStart.x)
-  ty.value = dragStart.ty + (e.clientY - dragStart.y)
-}
-
-function onPointerUp() {
-  dragStart = null
-  dragging.value = false
-}
-
 /* ---------------- 快捷键（捕获阶段 + 阻断冒泡） ----------------
  * Esc 关闭已归属模态栈（P0-1）：确认层打开时位于栈顶，LIFO 让位；
- * 此处仅保留方向键/删除/设默认/缩放等画廊专属快捷键 */
+ * 此处仅保留方向键/删除/设默认/缩放/旋转等画廊专属快捷键 */
 
 function onKeydown(e) {
   // 确认层（删除确认）可见时整键让位（F1：模态确认期间底层不得响应）
@@ -253,17 +179,6 @@ function onKeydown(e) {
       break
   }
 }
-
-/* ---------------- 焦点管理（O10：模态焦点陷阱 + 关闭归还触发元素） ---------------- */
-
-// 挂载即打开态：Esc 关闭经模态栈派发（P0-1），确认层位于栈顶时 LIFO 让位
-const {
-  containerRef: stageEl,
-  focusIn,
-  onContainerKeydown,
-} = useDialogFocus({
-  onClose: () => emit('close'),
-})
 
 onMounted(() => {
   window.addEventListener('keydown', onKeydown, { capture: true })
