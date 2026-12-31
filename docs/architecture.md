@@ -101,19 +101,19 @@ npm run dist
        └─ 生成两份 SHA256 校验和（便携版命名与旧版一致，供应用内更新查找）
 ```
 
-- 图标与元数据：`src-tauri/icons/icon.ico`（16–256 多尺寸）、`productName=ModelVault`、`version=0.9.0`、`publisher=ModelVault Team`；
+- 图标与元数据：`src-tauri/icons/icon.ico`（16–256 多尺寸）、`productName=ModelVault`、`publisher=ModelVault Team`；`version` 须与 `package.json`、`src-tauri/Cargo.toml` 三处一致（由 `scripts/build-release.mjs` 与 release 工作流校验）；
 - 应用内更新：Rust `commands/update.rs` 检查 GitHub Releases `/releases/latest`，下载 `ModelVault-{latest}.exe` 与 `.sha256`，校验哈希与可选签名指纹后带 `--wait-for-pid` 拉起新版本；
 - 无外部运行时资源文件：前端资源内嵌于可执行文件，图标编译进 Windows 资源，无 sidecar。
 
 ## 8. 测试与质量门禁
 
-| 层级          | 命令                                                                                            | 范围                                                                     |
-| ------------- | ----------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------ |
-| 静态检查      | `npm run lint` / `format:check` / `typecheck`                                                   | ESLint、Prettier、checkJs（shared + renderer）                           |
-| Rust 静态检查 | `cargo fmt --all -- --check` / `cargo clippy --workspace --all-targets --locked -- -D warnings` | rustfmt 格式与 clippy 全目标静态检查（告警即失败）                       |
-| 依赖审计      | `npm audit --omit=dev --audit-level=high` / `cargo audit`                                       | 运行时 npm 依赖与 `Cargo.lock`（RustSec advisory），CI 与 release 同口径 |
-| 渲染层单测    | `npm test` / `npm run test:coverage`                                                            | 65 文件 / 876 用例，覆盖率门禁 79/71/77/81                               |
-| Rust 测试     | `cargo test --workspace`                                                                        | 238 用例（core / ipc / desktop / acceptance）                            |
-| 启动冒烟      | `node scripts/tauri-smoke.mjs [--legacy] [--relocated]`                                         | 真实可执行文件：首次启动 25 项、旧数据 29 项检查                         |
+| 层级          | 命令                                                                                            | 范围                                                                         |
+| ------------- | ----------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------- |
+| 静态检查      | `npm run lint` / `format:check` / `typecheck`                                                   | ESLint、Prettier、checkJs（shared + renderer）                               |
+| Rust 静态检查 | `cargo fmt --all -- --check` / `cargo clippy --workspace --all-targets --locked -- -D warnings` | rustfmt 格式与 clippy 全目标静态检查（告警即失败）                           |
+| 依赖审计      | `npm audit --omit=dev --audit-level=high` / `cargo audit`                                       | 运行时 npm 依赖与 `Cargo.lock`（RustSec advisory），CI 与 release 同口径     |
+| 渲染层单测    | `npm test` / `npm run test:coverage`                                                            | 65 文件 / 876 用例，覆盖率门禁 79/71/77/81                                   |
+| Rust 测试     | `cargo test --workspace`                                                                        | 238 用例（core / ipc / desktop / acceptance）                                |
+| 启动冒烟      | `node scripts/tauri-smoke.mjs [--legacy] [--relocated]`                                         | 真实可执行文件：首次启动 / 旧版数据兼容 / 异目录运行（检查项由脚本动态输出） |
 
 CI 与发布工作流见 `.github/workflows/ci.yml` 与 `release.yml`。
