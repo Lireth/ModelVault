@@ -308,11 +308,12 @@ pub fn normalize_import_sources(source_paths: &[String]) -> Option<Vec<String>> 
     }
 }
 
+/// 一键整理结果：`(planned, skipped)`；计划项为 `(模型 id, 目标相对路径)`，
+/// 跳过项为 `(模型 id, 跳过原因)`。
+pub type OrganizeMovePlan = (Vec<(String, String)>, Vec<(String, String)>);
+
 /// 一键整理计划（纯函数）。
-pub fn plan_organize_moves(
-    moves: &[Value],
-    root: &Path,
-) -> (Vec<(String, String)>, Vec<(String, String)>) {
+pub fn plan_organize_moves(moves: &[Value], root: &Path) -> OrganizeMovePlan {
     let mut planned = Vec::new();
     let mut skipped = Vec::new();
     for item in moves {

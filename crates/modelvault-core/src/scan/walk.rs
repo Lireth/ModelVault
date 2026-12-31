@@ -352,10 +352,8 @@ where
                 }
             }
             if join_set.len() >= STAT_CONCURRENCY {
-                if let Some(joined) = join_set.join_next().await {
-                    if let Ok((idx, outcome)) = joined {
-                        stats[idx] = Some(outcome);
-                    }
+                if let Some(Ok((idx, outcome))) = join_set.join_next().await {
+                    stats[idx] = Some(outcome);
                 }
             }
             let full_path = entry.full_path.clone();

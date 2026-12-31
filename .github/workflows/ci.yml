@@ -1,15 +1,16 @@
 # ModelVault 持续集成工作流（CI）
 #
 # 触发条件：推送到 main 分支、针对 main 的 PR、每周一定时依赖审计巡检、手动触发
-# 职责：Windows 单腿全量门禁——依赖安装 → 运行时依赖漏洞审计 → ESLint →
-#   Prettier 格式检查 → 类型检查（渲染层 + 共享契约层）→ 渲染层单元测试（含覆盖率）
-#   → Rust 工作区测试 → Tauri 2 正式构建（NSIS 安装包 + 便携版 EXE）→
+# 职责：Windows 单腿全量门禁——依赖安装 → 运行时依赖漏洞审计（npm 与 Rust）→
+#   ESLint → Prettier 格式检查 → Rust 格式检查（rustfmt）/ 静态检查（clippy）→
+#   类型检查（渲染层 + 共享契约层）→ 渲染层单元测试（含覆盖率）→ Rust 工作区测试
+#   → Tauri 2 正式构建（NSIS 安装包 + 便携版 EXE）→
 #   发布产物启动冒烟（首次启动 / 旧版数据兼容 / 异目录运行）→ 覆盖率与产物归档。
 #   PR 另做依赖差分审查（dependency-review，含 license 白名单）。CodeQL 静态扫描见
 #   独立的 codeql.yml。
 # 定时巡检（scheduled-dependency-audit）：门内审计只在 push/PR 时执行，
 #   main 长期无推送时 lockfile 新增披露 CVE 无检测入口——每周一仅跑
-#   lockfile 依赖审计（免安装依赖），不拉起完整门禁。
+#   lockfile 依赖审计（npm audit + cargo audit，免安装依赖），不拉起完整门禁。
 # Node 版本说明：engines 声明 >=22.22.2（jsdom 要求，Node 20 已 EOL）；
 #   CI 与 release 统一以 Node 24（当前 LTS）执行，验证与出货环境一致。
 # 与 release.yml 的分工：本工作流只做质量门禁、未签名产物构建与启动冒烟，
@@ -108,6 +109,20 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
           rm -f audit-full.txt
 
+      - name: 安装 cargo-audit
+        uses: taiki-e/install-action@fe39cc19c8f6b1bc171c48a13a5da942d7cdecbd # v2.91.13
+        with:
+          tool: cargo-audit@0.23.0
+
+      - name: Rust 依赖审计（RustSec，漏洞阻断）
+        run: |
+          if cargo audit; then
+            echo "✅ Rust 依赖（Cargo.lock）无已知漏洞" | tee -a "$GITHUB_STEP_SUMMARY"
+          else
+            echo "::error::Rust 依赖存在已知漏洞，请通过 Dependabot PR 或手动升级处理后验证"
+            exit 1
+          fi
+
   test-and-build:
     name: Test & Build (Tauri 2 / Windows)
     if: github.event_name != 'schedule'
@@ -129,13 +144,17 @@ jobs:
           cache: npm # 缓存 npm 依赖包
 
       # windows-latest 预装 Rust 工具链；显式收敛到 stable 并确认版本可用
+      # minimal profile 不含 clippy/rustfmt，需显式补装以支撑静态检查门禁
       - name: 准备 Rust 工具链
         shell: pwsh
         run: |
           rustup toolchain install stable --profile minimal
           rustup default stable
+          rustup component add clippy rustfmt
           rustc --version
           cargo --version
+          cargo clippy --version
+          cargo fmt --version
 
       # 缓存 Cargo registry 与 target，键随 Cargo.lock 变化自动失效
       - name: 缓存 Cargo
@@ -165,6 +184,20 @@ jobs:
             exit 1
           }
 
+      - name: 安装 cargo-audit
+        uses: taiki-e/install-action@fe39cc19c8f6b1bc171c48a13a5da942d7cdecbd # v2.91.13
+        with:
+          tool: cargo-audit@0.23.0
+
+      - name: Rust 依赖漏洞审计（RustSec，发现漏洞即阻断）
+        shell: pwsh
+        run: |
+          cargo audit
+          if ($LASTEXITCODE -ne 0) {
+            Write-Host "::error::Rust 依赖存在已披露漏洞（RustSec advisory），请升级相关 crate 后重试"
+            exit 1
+          }
+
       # ---------- 静态检查与测试 ----------
 
       - name: ESLint 代码检查
@@ -172,6 +205,12 @@ jobs:
 
       - name: Prettier 格式检查
         run: npm run format:check
+
+      - name: Rust 格式检查（rustfmt）
+        run: cargo fmt --all -- --check
+
+      - name: Rust 静态检查（clippy，告警即失败）
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
 
       - name: 类型检查（shared / renderer JS）
         run: npm run typecheck

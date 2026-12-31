@@ -25,6 +25,7 @@ $RECYCLE.BIN/
 
 # 其他
 .trae/
+.workbuddy/
 tmp/
 test/
 coverage/

@@ -506,7 +506,7 @@ pub async fn restore_partial_library(
                 store_bytes = Some(read_zip_entry(file_path, entry, MAX_STORE_BYTES)?);
                 continue;
             }
-            if let Some(_) = entry.name.strip_prefix(LIB_COVERS_PREFIX) {
+            if entry.name.starts_with(LIB_COVERS_PREFIX) {
                 let safe = safe_cover_name(&entry.name);
                 if safe.is_empty() {
                     continue;
@@ -708,12 +708,11 @@ pub async fn restore_library(
         if let Ok(reader) = std::fs::read_dir(root) {
             for entry in reader.filter_map(|e| e.ok()) {
                 let name = entry.file_name().to_string_lossy().into_owned();
-                if name.starts_with(&format!("{DATA_DIR}.restore-")) {
-                    let _ = std::fs::remove_dir_all(entry.path());
-                } else if !bak_name.is_empty()
+                let is_restore_dir = name.starts_with(&format!("{DATA_DIR}.restore-"));
+                let is_stale_bak = !bak_name.is_empty()
                     && name.starts_with(&format!("{DATA_DIR}.bak-"))
-                    && name != bak_name
-                {
+                    && name != bak_name;
+                if is_restore_dir || is_stale_bak {
                     let _ = std::fs::remove_dir_all(entry.path());
                 }
             }

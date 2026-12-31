@@ -107,11 +107,13 @@ npm run dist
 
 ## 8. 测试与质量门禁
 
-| 层级       | 命令                                                    | 范围                                             |
-| ---------- | ------------------------------------------------------- | ------------------------------------------------ |
-| 静态检查   | `npm run lint` / `format:check` / `typecheck`           | ESLint、Prettier、checkJs（shared + renderer）   |
-| 渲染层单测 | `npm test` / `npm run test:coverage`                    | 65 文件 / 876 用例，覆盖率门禁 79/71/77/81       |
-| Rust 测试  | `cargo test --workspace`                                | 238 用例（core / ipc / desktop / acceptance）    |
-| 启动冒烟   | `node scripts/tauri-smoke.mjs [--legacy] [--relocated]` | 真实可执行文件：首次启动 25 项、旧数据 29 项检查 |
+| 层级          | 命令                                                                                            | 范围                                                                     |
+| ------------- | ----------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------ |
+| 静态检查      | `npm run lint` / `format:check` / `typecheck`                                                   | ESLint、Prettier、checkJs（shared + renderer）                           |
+| Rust 静态检查 | `cargo fmt --all -- --check` / `cargo clippy --workspace --all-targets --locked -- -D warnings` | rustfmt 格式与 clippy 全目标静态检查（告警即失败）                       |
+| 依赖审计      | `npm audit --omit=dev --audit-level=high` / `cargo audit`                                       | 运行时 npm 依赖与 `Cargo.lock`（RustSec advisory），CI 与 release 同口径 |
+| 渲染层单测    | `npm test` / `npm run test:coverage`                                                            | 65 文件 / 876 用例，覆盖率门禁 79/71/77/81                               |
+| Rust 测试     | `cargo test --workspace`                                                                        | 238 用例（core / ipc / desktop / acceptance）                            |
+| 启动冒烟      | `node scripts/tauri-smoke.mjs [--legacy] [--relocated]`                                         | 真实可执行文件：首次启动 25 项、旧数据 29 项检查                         |
 
 CI 与发布工作流见 `.github/workflows/ci.yml` 与 `release.yml`。

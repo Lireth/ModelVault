@@ -22,6 +22,9 @@ const MAX_TAG_LEN: usize = 32;
 const MAX_TAGS: usize = 20;
 const SAVE_RETRY_MAX_FAILURES: u32 = 6;
 
+/// 批量写标注结果：`(updated, failed)`，失败项为 `(模型 id, 原因)`。
+pub type SetModelMetaManyResult = (Vec<(String, Value)>, Vec<(String, String)>);
+
 const VALID_SUB_CATEGORIES: &[&str] = &[
     "embedding",
     "controlnet",
@@ -259,11 +262,8 @@ pub fn normalize_model_meta(raw: &Value, root: Option<&Path>) -> Option<Value> {
         "favorite".into(),
         json!(obj.get("favorite").and_then(|v| v.as_bool()) == Some(true)),
     );
-    match obj.get("nsfw").and_then(|v| v.as_bool()) {
-        Some(value) => {
-            out.insert("nsfw".into(), json!(value));
-        }
-        None => {}
+    if let Some(value) = obj.get("nsfw").and_then(|v| v.as_bool()) {
+        out.insert("nsfw".into(), json!(value));
     }
     let rating = obj
         .get("rating")
@@ -852,8 +852,7 @@ impl MetaStore {
                 }
             };
             let seq_ok = parsed.get("seq").and_then(|v| v.as_u64()) == Some(file_seq)
-                && file_seq >= 1
-                && file_seq <= MAX_JOURNAL_SEQ;
+                && (1..=MAX_JOURNAL_SEQ).contains(&file_seq);
             let entries = parsed.get("entries").and_then(|v| v.as_array()).cloned();
             if !seq_ok || entries.is_none() {
                 eprintln!(
@@ -1084,10 +1083,7 @@ impl MetaStore {
     }
 
     /// 批量写入（单次调度；返回 updated/failed）。
-    pub fn set_model_meta_many(
-        &mut self,
-        entries: &[(String, Value)],
-    ) -> (Vec<(String, Value)>, Vec<(String, String)>) {
+    pub fn set_model_meta_many(&mut self, entries: &[(String, Value)]) -> SetModelMetaManyResult {
         let mut updated = Vec::new();
         let mut failed = Vec::new();
         if self.data.is_none() {

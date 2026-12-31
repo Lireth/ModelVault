@@ -64,16 +64,14 @@ fn strip_tags(input: &str) -> String {
                 } else {
                     trimmed
                 };
-                if name.starts_with("br") {
-                    out.push('\n');
-                } else if closing_tag
+                let is_block_close = closing_tag
                     && (name == "p"
                         || name == "div"
                         || name == "li"
                         || (name.len() == 2
                             && name.starts_with('h')
-                            && matches!(name.as_bytes()[1], b'1'..=b'6')))
-                {
+                            && matches!(name.as_bytes()[1], b'1'..=b'6')));
+                if name.starts_with("br") || is_block_close {
                     out.push('\n');
                 }
                 i += rel_end + 1;

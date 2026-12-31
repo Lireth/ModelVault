@@ -290,7 +290,7 @@ pub fn to_long_path(path: &Path) -> PathBuf {
             out.extend(r"\\?\".encode_utf16());
             out.extend_from_slice(&wide);
         }
-        return PathBuf::from(OsString::from_wide(&out));
+        PathBuf::from(OsString::from_wide(&out))
     }
     #[cfg(not(windows))]
     {

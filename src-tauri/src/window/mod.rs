@@ -80,11 +80,10 @@ pub fn resolve_effective_theme(setting: &str, system_light: bool) -> &'static st
 /// 几何数值是否合理（与 Electron `isPlausibleGeometry` 一致）。
 pub fn is_plausible_geometry(x: f64, y: f64, width: f64, height: f64) -> bool {
     let finite = x.is_finite() && y.is_finite() && width.is_finite() && height.is_finite();
+    let dimension_in_range = |value: f64| (MIN_DIMENSION..=MAX_DIMENSION).contains(&value);
     finite
-        && width >= MIN_DIMENSION
-        && width <= MAX_DIMENSION
-        && height >= MIN_DIMENSION
-        && height <= MAX_DIMENSION
+        && dimension_in_range(width)
+        && dimension_in_range(height)
         && x.abs() <= MAX_COORDINATE
         && y.abs() <= MAX_COORDINATE
 }

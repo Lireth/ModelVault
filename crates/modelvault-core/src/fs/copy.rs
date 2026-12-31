@@ -45,19 +45,29 @@ fn map_create_err(err: &std::io::Error, dst: &Path) -> FsError {
     }
 }
 
+/// 分块复制的体量参数（源文件总字节数与单块读取大小）。
+#[derive(Clone, Copy)]
+struct CopySizing {
+    total_bytes: u64,
+    chunk_size: usize,
+}
+
 async fn copy_chunks<F>(
     src: &Path,
     dst: &Path,
     mut source: tokio::fs::File,
     mut target: tokio::fs::File,
-    total_bytes: u64,
-    chunk_size: usize,
+    sizing: CopySizing,
     cancel: &CancelFlag,
     on_progress: &mut F,
 ) -> FsResult<u64>
 where
     F: FnMut(CopyProgress),
 {
+    let CopySizing {
+        total_bytes,
+        chunk_size,
+    } = sizing;
     let mut buffer = vec![0u8; chunk_size];
     let mut copied: u64 = 0;
     loop {
@@ -123,31 +133,15 @@ where
     }
     let chunk_size = options.chunk_size.clamp(1, 64 * 1024 * 1024);
     let total_bytes = src_meta.len();
+    let sizing = CopySizing {
+        total_bytes,
+        chunk_size,
+    };
 
     if options.overwrite {
-        copy_file_replace(
-            src,
-            dst,
-            &src_io,
-            &dst_io,
-            total_bytes,
-            chunk_size,
-            cancel,
-            &mut on_progress,
-        )
-        .await
+        copy_file_replace(src, dst, &src_io, sizing, cancel, &mut on_progress).await
     } else {
-        copy_file_exclusive(
-            src,
-            dst,
-            &src_io,
-            &dst_io,
-            total_bytes,
-            chunk_size,
-            cancel,
-            &mut on_progress,
-        )
-        .await
+        copy_file_exclusive(src, dst, &src_io, &dst_io, sizing, cancel, &mut on_progress).await
     }
 }
 
@@ -156,8 +150,7 @@ async fn copy_file_exclusive<F>(
     dst: &Path,
     src_io: &Path,
     dst_io: &Path,
-    total_bytes: u64,
-    chunk_size: usize,
+    sizing: CopySizing,
     cancel: &CancelFlag,
     on_progress: &mut F,
 ) -> FsResult<CopyOutcome>
@@ -173,18 +166,7 @@ where
         .open(dst_io)
         .await
         .map_err(|err| map_create_err(&err, dst))?;
-    match copy_chunks(
-        src,
-        dst,
-        source,
-        target,
-        total_bytes,
-        chunk_size,
-        cancel,
-        on_progress,
-    )
-    .await
-    {
+    match copy_chunks(src, dst, source, target, sizing, cancel, on_progress).await {
         Ok(bytes) => Ok(CopyOutcome {
             bytes,
             overwritten: false,
@@ -201,9 +183,7 @@ async fn copy_file_replace<F>(
     src: &Path,
     dst: &Path,
     src_io: &Path,
-    _dst_io: &Path,
-    total_bytes: u64,
-    chunk_size: usize,
+    sizing: CopySizing,
     cancel: &CancelFlag,
     on_progress: &mut F,
 ) -> FsResult<CopyOutcome>
@@ -224,17 +204,7 @@ where
         Ok(file) => file,
         Err(err) => return Err(FsError::from_io("copy_file_create_tmp", Some(dst), &err)),
     };
-    let copy_result = copy_chunks(
-        src,
-        dst,
-        source,
-        target,
-        total_bytes,
-        chunk_size,
-        cancel,
-        on_progress,
-    )
-    .await;
+    let copy_result = copy_chunks(src, dst, source, target, sizing, cancel, on_progress).await;
     match copy_result {
         Ok(bytes) => match rename_replacing_async(&tmp, dst).await {
             Ok(()) => Ok(CopyOutcome {

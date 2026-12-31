@@ -715,7 +715,7 @@ mod tests {
             .set_model_meta(&model_id, &json!({"alias": "New", "favorite": true}))
             .unwrap();
         let index_model = json!({"id": model_id, "name": "a", "type": "lora", "folder": "legacy"});
-        let overlaid = overlay_current_meta(&[index_model.clone()], &store);
+        let overlaid = overlay_current_meta(std::slice::from_ref(&index_model), &store);
         assert_eq!(overlaid[0]["alias"], "New");
         assert_eq!(overlaid[0]["favorite"], true);
         assert!(overlaid[0].get("folder").is_none());

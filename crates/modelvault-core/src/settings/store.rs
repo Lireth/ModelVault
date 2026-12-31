@@ -135,7 +135,7 @@ impl SettingsService {
         let existing_bootstrap = read_json_object(&bootstrap_path)
             .await?
             .map(|map| normalize_bootstrap_settings(&Value::Object(map)))
-            .unwrap_or_else(|| default_bootstrap_settings());
+            .unwrap_or_else(default_bootstrap_settings);
         let touches_bootstrap = patch
             .keys()
             .any(|key| BOOTSTRAP_SETTING_KEYS.contains(&key.as_str()));

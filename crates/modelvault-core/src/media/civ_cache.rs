@@ -161,7 +161,7 @@ where
         handle.spawn(future);
     } else {
         // 极端情况下（同步上下文调用）退化为阻塞执行，避免静默丢失清理
-        let _ = futures_lite_block_on(future);
+        futures_lite_block_on(future);
     }
 }
 

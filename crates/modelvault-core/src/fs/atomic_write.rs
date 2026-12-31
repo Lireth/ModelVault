@@ -115,11 +115,9 @@ pub fn atomic_write_file_with_options(
         Ok(())
     })();
 
-    if result.is_err() {
-        if fs::remove_file(&tmp_io).is_err() {
-            thread::sleep(Duration::from_millis(50));
-            let _ = fs::remove_file(&tmp_io);
-        }
+    if result.is_err() && fs::remove_file(&tmp_io).is_err() {
+        thread::sleep(Duration::from_millis(50));
+        let _ = fs::remove_file(&tmp_io);
     }
     result
 }
@@ -171,11 +169,9 @@ pub async fn atomic_write_file_async(
     }
     .await;
 
-    if result.is_err() {
-        if tokio::fs::remove_file(&tmp_io).await.is_err() {
-            tokio::time::sleep(Duration::from_millis(50)).await;
-            let _ = tokio::fs::remove_file(&tmp_io).await;
-        }
+    if result.is_err() && tokio::fs::remove_file(&tmp_io).await.is_err() {
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        let _ = tokio::fs::remove_file(&tmp_io).await;
     }
     result
 }

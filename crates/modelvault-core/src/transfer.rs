@@ -361,6 +361,9 @@ async fn move_file_transfer(src: &Path, dest: &Path) -> Result<(), String> {
 }
 
 /// 跨库移动/复制模型（文件 + sidecar + 封面 + 元数据）。
+// 参数为一次传输的全部独立输入（配置/源根/元数据/选择/目标/模式/取消/进度），
+// 聚合成结构体只会把样板与生命周期噪音转嫁给调用方，保留显式签名。
+#[allow(clippy::too_many_arguments)]
 pub async fn transfer_models_to_library<F>(
     settings: &Value,
     current_root: Option<&Path>,

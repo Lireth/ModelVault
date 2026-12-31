@@ -441,8 +441,9 @@ fn select_content_check_dirs(
         }
     }
     let budget = WATCHER_ROTATION_MIN_DIRS.max(
-        (full_names.len() + WATCHER_FULL_WALK_INTERVAL as usize - 1)
-            / WATCHER_FULL_WALK_INTERVAL as usize,
+        full_names
+            .len()
+            .div_ceil(WATCHER_FULL_WALK_INTERVAL as usize),
     );
     if selected.len() < budget {
         let mut rest: Vec<&String> = full_names

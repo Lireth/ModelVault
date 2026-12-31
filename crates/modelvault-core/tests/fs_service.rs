@@ -301,7 +301,7 @@ async fn directory_create_copy_move_rename_and_remove() {
     let svc = FileSystemService::new();
     let src_dir = root.join("库 源");
     let nested = src_dir.join("子 目录").join("a.safetensors");
-    svc.create_dir(&nested.parent().unwrap(), true)
+    svc.create_dir(nested.parent().unwrap(), true)
         .await
         .unwrap();
     fs::write(&nested, make_bytes(128 * 1024, 5)).unwrap();

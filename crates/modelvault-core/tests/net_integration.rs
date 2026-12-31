@@ -667,8 +667,7 @@ async fn civitai_api_retry_redirect_json_limit_and_throttle() {
     let started = Instant::now();
     let canceled = fetch_model_type_with(&http, &throttle, &base, &allow, "1", Some(&token))
         .await
-        .err()
-        .expect("canceled");
+        .expect_err("canceled");
     assert_eq!(canceled.kind, NetErrorKind::Canceled);
     assert!(started.elapsed() < Duration::from_millis(500));
 
@@ -791,8 +790,7 @@ async fn civitai_image_and_video_download_rules() {
         Some(&token),
     )
     .await
-    .err()
-    .expect("canceled");
+    .expect_err("canceled");
     assert_eq!(canceled.kind, NetErrorKind::Canceled);
 
     // 非白名单图片地址拒绝（不发起请求）

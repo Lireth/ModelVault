@@ -486,7 +486,7 @@ mod tests {
         assert_eq!(info.images[0].width, 512.0);
         assert_eq!(info.images[1].width, 0.0);
         assert_eq!(info.videos.len(), 1);
-        assert_eq!(info.videos[0].nsfw, true);
+        assert!(info.videos[0].nsfw);
         assert_eq!(
             info.videos[0].thumbnail_url,
             "https://image.civitai.com/t.jpg"

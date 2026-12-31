@@ -20,8 +20,6 @@ pub fn arch_name() -> &'static str {
 pub fn family_name() -> &'static str {
     if cfg!(windows) {
         "windows"
-    } else if cfg!(target_os = "macos") {
-        "unix"
     } else {
         "unix"
     }
@@ -63,10 +61,7 @@ fn windows_os_version() -> Option<String> {
         if module.is_null() {
             return None;
         }
-        let proc = GetProcAddress(module, proc_name.as_ptr());
-        if proc.is_none() {
-            return None;
-        }
+        let proc = GetProcAddress(module, proc_name.as_ptr())?;
         let func: RtlGetVersionFn = std::mem::transmute(proc);
         let mut info = RtlOsVersionInfoW {
             dw_os_version_info_size: std::mem::size_of::<RtlOsVersionInfoW>() as u32,

@@ -6,8 +6,8 @@
 #           dist/{version}/ModelVault_{version}_x64-setup.exe（NSIS 安装包）
 #           均为 EXE + .sha256 校验和
 # 产物去向：上传为 Workflow Artifact + 自动创建 GitHub Release 并附加全部产物
-# 发布门禁：完整复跑 CI 同口径质量门禁（lint/格式/类型/依赖审计/覆盖率测试/
-#   Rust 工作区测试）后才打包；打包后对最终便携版产物执行首次启动、旧版数据
+# 发布门禁：完整复跑 CI 同口径质量门禁（lint/格式/类型/依赖审计（npm + Rust）/
+#   Rust 格式与 clippy 静态检查/覆盖率测试/Rust 工作区测试）后才打包；打包后对最终便携版产物执行首次启动、旧版数据
 #   兼容、异目录运行三项真实启动冒烟，通过后才创建 Release。
 # 代码签名：配置仓库 Secrets CSC_LINK（base64 PFX）与 CSC_KEY_PASSWORD 后，
 #   Tauri 2 bundler 对主程序与 NSIS 安装包做 SHA256 Authenticode 签名；
@@ -62,8 +62,11 @@ jobs:
         run: |
           rustup toolchain install stable --profile minimal
           rustup default stable
+          rustup component add clippy rustfmt
           rustc --version
           cargo --version
+          cargo clippy --version
+          cargo fmt --version
 
       - name: 缓存 Cargo
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -138,6 +141,12 @@ jobs:
       - name: Prettier 格式检查
         run: npm run format:check
 
+      - name: Rust 格式检查（rustfmt）
+        run: cargo fmt --all -- --check
+
+      - name: Rust 静态检查（clippy，告警即失败）
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+
       - name: 类型检查（shared / renderer JS）
         run: npm run typecheck
 
@@ -147,6 +156,20 @@ jobs:
           npm audit --omit=dev --audit-level=high --registry=https://registry.npmjs.org
           if ($LASTEXITCODE -ne 0) {
             Write-Host "::error::运行时依赖存在 high 及以上漏洞，请升级或替换后重新打 tag"
+            exit 1
+          }
+
+      - name: 安装 cargo-audit
+        uses: taiki-e/install-action@fe39cc19c8f6b1bc171c48a13a5da942d7cdecbd # v2.91.13
+        with:
+          tool: cargo-audit@0.23.0
+
+      - name: Rust 依赖漏洞审计（RustSec，发现漏洞即阻断）
+        shell: pwsh
+        run: |
+          cargo audit
+          if ($LASTEXITCODE -ne 0) {
+            Write-Host "::error::Rust 依赖存在已披露漏洞（RustSec advisory），请升级相关 crate 后重新打 tag"
             exit 1
           }
 

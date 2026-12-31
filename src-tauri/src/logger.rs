@@ -8,7 +8,7 @@
 
 use std::fs::{self, OpenOptions};
 use std::io::Write;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -73,7 +73,7 @@ fn utc_date_offset(days: i64) -> String {
 }
 
 /// 清理超过保留期的旧日志（失败忽略）。
-fn clean_expired_logs(dir: &PathBuf) {
+fn clean_expired_logs(dir: &Path) {
     let cutoff = utc_date_offset(-RETENTION_DAYS);
     let Ok(reader) = fs::read_dir(io_path(dir)) else {
         return;
@@ -94,7 +94,7 @@ fn clean_expired_logs(dir: &PathBuf) {
     }
 }
 
-fn log_file_path(dir: &PathBuf, date: &str, index: u32) -> PathBuf {
+fn log_file_path(dir: &Path, date: &str, index: u32) -> PathBuf {
     if index == 0 {
         dir.join(format!("modelvault-{date}.log"))
     } else {

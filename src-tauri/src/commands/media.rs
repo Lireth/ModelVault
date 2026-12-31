@@ -30,10 +30,9 @@ fn main_window_only(window: &WebviewWindow) -> Result<(), IpcError> {
 }
 
 fn runtime_error(err: modelvault_core::net::NetError) -> IpcError {
+    // 取消单独收敛；超时与其他网络失败同口径映射为 NETWORK 错误码
     if err.is_canceled() {
         IpcError::new(codes::CANCELED, err.message)
-    } else if err.is_timeout() {
-        IpcError::new(codes::NETWORK, err.message)
     } else {
         IpcError::new(codes::NETWORK, err.message)
     }

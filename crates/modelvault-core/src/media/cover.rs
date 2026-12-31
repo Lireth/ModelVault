@@ -324,6 +324,6 @@ mod tests {
         // 无引用时清理并允许按路径删除
         assert_eq!(prune_orphan_covers(Some(root), &HashSet::new()).await, 1);
         assert!(!saved_path.exists());
-        assert!(delete_cover_file(Some(root), &saved).await == false);
+        assert!(!delete_cover_file(Some(root), &saved).await);
     }
 }

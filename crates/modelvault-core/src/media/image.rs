@@ -74,7 +74,7 @@ pub fn is_valid_image_file_sync(path: &Path) -> bool {
     if read == 0 {
         return false;
     }
-    is_image_bytes(&head[..read.max(0)])
+    is_image_bytes(&head[..read])
 }
 
 /// 异步读取文件头校验真实图片（mvimg 协议热路径使用）。

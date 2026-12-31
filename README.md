@@ -138,20 +138,22 @@ npm run dist
 
 ## 常用脚本
 
-| 命令                        | 说明                                                                                            |
-| --------------------------- | ----------------------------------------------------------------------------------------------- |
-| `npm start` / `npm run dev` | 启动 Tauri 开发模式（Rust 桌面壳 + Vite 渲染层热重载）                                          |
-| `npm run build`             | 等同 `npm run dist`，构建正式发布产物                                                           |
-| `npm run vite:build`        | 仅构建渲染层到 `dist-tauri/renderer/`（Tauri 内嵌资源）                                         |
-| `npm run lint`              | ESLint 代码检查（flat config，错误级规则）                                                      |
-| `npm run typecheck`         | TypeScript checkJs 纯类型检查（shared + renderer JS，严格度棘轮）                               |
-| `npm test`                  | 运行渲染层/共享层单元测试（vitest，`test:watch` 为监视模式）                                    |
-| `npm run test:coverage`     | 运行单元测试并生成覆盖率报告（含防退化阈值门禁）                                                |
-| `cargo test --workspace`    | 运行 Rust 核心 / IPC 契约 / 桌面壳测试（含真实磁盘链路验收测试）                                |
-| `npm run smoke`             | 启动真实便携版 EXE 冒烟（`smoke:legacy` 旧版数据兼容、`smoke:relocated` 异目录运行）            |
-| `npm run bench`             | 渲染层性能基准（默认 10k 合成模型：筛选/搜索/排序/拼音；`--models=50000`、`--check`、`--json`） |
-| `npm run dist`              | 构建 Tauri release → 便携版 EXE + NSIS 安装包 + SHA256 校验和到 `dist/{version}/`               |
-| `npm run dist:portable`     | 仅构建便携版 EXE（跳过 NSIS 安装包）                                                            |
+| 命令                                                             | 说明                                                                                            |
+| ---------------------------------------------------------------- | ----------------------------------------------------------------------------------------------- |
+| `npm start` / `npm run dev`                                      | 启动 Tauri 开发模式（Rust 桌面壳 + Vite 渲染层热重载）                                          |
+| `npm run build`                                                  | 等同 `npm run dist`，构建正式发布产物                                                           |
+| `npm run vite:build`                                             | 仅构建渲染层到 `dist-tauri/renderer/`（Tauri 内嵌资源）                                         |
+| `npm run lint`                                                   | ESLint 代码检查（flat config，错误级规则）                                                      |
+| `npm run typecheck`                                              | TypeScript checkJs 纯类型检查（shared + renderer JS，严格度棘轮）                               |
+| `npm test`                                                       | 运行渲染层/共享层单元测试（vitest，`test:watch` 为监视模式）                                    |
+| `npm run test:coverage`                                          | 运行单元测试并生成覆盖率报告（含防退化阈值门禁）                                                |
+| `cargo test --workspace`                                         | 运行 Rust 核心 / IPC 契约 / 桌面壳测试（含真实磁盘链路验收测试）                                |
+| `cargo fmt --all -- --check`                                     | Rust 格式检查（rustfmt，与 CI 同口径）                                                          |
+| `cargo clippy --workspace --all-targets --locked -- -D warnings` | Rust 静态检查（clippy 全工作区全目标，告警即失败）                                              |
+| `npm run smoke`                                                  | 启动真实便携版 EXE 冒烟（`smoke:legacy` 旧版数据兼容、`smoke:relocated` 异目录运行）            |
+| `npm run bench`                                                  | 渲染层性能基准（默认 10k 合成模型：筛选/搜索/排序/拼音；`--models=50000`、`--check`、`--json`） |
+| `npm run dist`                                                   | 构建 Tauri release → 便携版 EXE + NSIS 安装包 + SHA256 校验和到 `dist/{version}/`               |
+| `npm run dist:portable`                                          | 仅构建便携版 EXE（跳过 NSIS 安装包）                                                            |
 
 ## 打包说明
 
@@ -257,12 +259,12 @@ cargo run -p modelvault-ipc --bin export-contract > src/shared/generated/ipc-con
 
 ### CI 与发版
 
-- `ci.yml`：push 到 main / PR 时运行质量门禁（Node 24 + Rust stable：运行时依赖漏洞审计 → ESLint → Prettier → 类型检查 → 渲染层单测覆盖率 → `cargo test --workspace` → Tauri 2 正式构建（便携版 + NSIS）→ 产物/校验和校验 → 首次启动/旧版数据/异目录三项真实冒烟 → 产物与覆盖率归档）；PR 另做依赖差分审查（dependency-review，含 license 白名单）
+- `ci.yml`：push 到 main / PR 时运行质量门禁（Node 24 + Rust stable：运行时依赖漏洞审计（`npm audit` + `cargo audit`/RustSec）→ ESLint → Prettier → Rust 格式检查（rustfmt）→ Rust 静态检查（clippy，告警即失败）→ 类型检查 → 渲染层单测覆盖率 → `cargo test --workspace` → Tauri 2 正式构建（便携版 + NSIS）→ 产物/校验和校验 → 首次启动/旧版数据/异目录三项真实冒烟 → 产物与覆盖率归档）；PR 另做依赖差分审查（dependency-review，含 license 白名单）
 - `codeql.yml`：CodeQL 静态安全扫描（push 到 main / 每周一定时 / 手动触发）
 - `release.yml`：推送 `v*` 标签触发 Windows 打包，复跑同口径门禁后构建（可选 Windows 代码签名），校验便携版与安装包 Authenticode 签名，执行三项启动冒烟，通过后创建 GitHub Release 并附加 `ModelVault-{version}.exe`、`ModelVault_{version}_x64-setup.exe` 及各自 `.sha256`、SPDX SBOM
 - **发版流程与版本号约定**：标签 `v{major}.{minor}.{patch}`（如 `v0.9.0`），须与 `package.json` / `src-tauri/tauri.conf.json` / `src-tauri/Cargo.toml` 三处版本一致；`workflow_dispatch` 可输入版本号做不建 Release 的演练。应用内更新只识别 `v` 前缀纯数字三段版本，按 Release 资产名 `ModelVault-{version}.exe` 与 `.exe.sha256` 查找
 - **代码签名（E1）**：配置仓库 Secrets `CSC_LINK`（base64 PFX）与 `CSC_KEY_PASSWORD` 后，工作流将证书导入当前用户证书库并生成 Tauri 签名配置（`certificateThumbprint` + SHA256 + 时间戳），Tauri bundler 为主程序与 NSIS 安装包签名；`MODELVAULT_SIGNER_THUMBPRINT`（证书 SHA1 指纹）在构建期注入 Rust 主程序，应用内更新下载复用与安装前强制「签名有效 + 指纹一致」。未配置证书时构建继续并告警，应用内更新退化为仅 SHA256 校验
-- **定时依赖审计**：每周一 04:00 UTC 对 lockfile 执行运行时依赖漏洞巡检
+- **定时依赖审计**：每周一 04:00 UTC 对 lockfile 执行运行时依赖漏洞巡检（`npm audit` + `cargo audit`，免安装依赖）
 - 发布与回滚细节见 [发布与回滚说明](docs/release-and-rollback.md)
 
 ## 安全要点

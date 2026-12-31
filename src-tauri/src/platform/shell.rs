@@ -145,15 +145,14 @@ pub fn trash_item(path: &Path) -> io::Result<()> {
         wide.push(0);
         wide.push(0);
         let mut op: SHFILEOPSTRUCTW = unsafe { std::mem::zeroed() };
-        op.wFunc = FO_DELETE as u32;
+        op.wFunc = FO_DELETE;
         op.pFrom = wide.as_ptr();
         op.fFlags = (FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_NOERRORUI | FOF_SILENT) as u16;
         let result = unsafe { SHFileOperationW(&mut op) };
         if result != 0 {
-            return Err(io::Error::new(
-                io::ErrorKind::Other,
-                format!("回收站操作失败（错误码 {result}）"),
-            ));
+            return Err(io::Error::other(format!(
+                "回收站操作失败（错误码 {result}）"
+            )));
         }
         if op.fAnyOperationsAborted != 0 {
             return Err(io::Error::new(io::ErrorKind::Interrupted, "操作已取消"));

@@ -132,7 +132,7 @@ mod tests {
 
     #[test]
     fn already_exited_process_returns_immediately() {
-        let born = std::process::Command::new(if cfg!(windows) { "cmd" } else { "true" })
+        let mut born = std::process::Command::new(if cfg!(windows) { "cmd" } else { "true" })
             .args(if cfg!(windows) {
                 &["/C", "exit 0"][..]
             } else {
@@ -145,5 +145,6 @@ mod tests {
         let result = wait_for_process_exit(pid, 3_000, 20);
         assert!(result, "短命进程应在超时前退出");
         assert!(start.elapsed() < Duration::from_secs(3));
+        let _ = born.wait();
     }
 }

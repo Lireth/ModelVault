@@ -48,7 +48,7 @@ fn host_matches(url: &str, hosts: &[&str]) -> bool {
     let Some(host) = parsed.host_str() else {
         return false;
     };
-    hosts.iter().any(|allowed| *allowed == host)
+    hosts.contains(&host)
 }
 
 /// 更新链路 URL 白名单（https + GitHub 页面/API/Release 资产 CDN）。

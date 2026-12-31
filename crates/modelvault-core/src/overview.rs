@@ -511,6 +511,6 @@ mod tests {
         assert_eq!(result["overview"]["libraries"][0]["source"], "store");
         assert_eq!(result["overview"]["libraries"][0]["models"], 1);
         assert_eq!(result["overview"]["libraries"][0]["hashedModels"], 1);
-        assert!(result["warnings"].as_array().unwrap().len() >= 1);
+        assert!(!result["warnings"].as_array().unwrap().is_empty());
     }
 }

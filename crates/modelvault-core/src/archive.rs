@@ -96,8 +96,7 @@ impl ZipWriter {
         let mut hasher = Hasher::new();
         hasher.update(data);
         let crc = hasher.finalize();
-        let comp_size;
-        if compress {
+        let comp_size = if compress {
             let start = self.offset;
             {
                 let mut encoder = DeflateEncoder::new(&mut self.file, Compression::new(6));
@@ -113,11 +112,11 @@ impl ZipWriter {
                 .stream_position()
                 .map_err(|err| format!("压缩流定位失败: {err}"))?;
             self.offset = pos;
-            comp_size = self.offset - start;
+            self.offset - start
         } else {
             self.write_all(data)?;
-            comp_size = data.len() as u64;
-        }
+            data.len() as u64
+        };
         self.patch_local_header(local_offset, crc, comp_size as u32, data.len() as u32)?;
         self.records.push(CentralRecord {
             name: name.to_string(),

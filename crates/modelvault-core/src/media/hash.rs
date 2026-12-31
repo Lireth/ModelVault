@@ -73,7 +73,7 @@ fn md5_bytes(input: &[u8]) -> [u8; 16] {
     }
     message.extend_from_slice(&bit_len.to_le_bytes());
 
-    for chunk in message.chunks_exact(64) {
+    for chunk in message.as_chunks::<64>().0 {
         let mut m = [0u32; 16];
         for (index, word) in m.iter_mut().enumerate() {
             let offset = index * 4;

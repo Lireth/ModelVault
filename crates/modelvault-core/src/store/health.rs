@@ -104,30 +104,33 @@ async fn inspect_model_integrity(
         let record_mtime = record.get("mtimeMs").and_then(|v| v.as_f64());
         let record_size = record.get("size").and_then(|v| v.as_f64());
         let suspect = record.get("suspect").and_then(|v| v.as_bool());
-        if record_mtime.is_some() && record_size.is_some() && suspect.is_some() {
-            if record_mtime == Some(stat_mtime) && record_size == Some(stat_size) {
-                if !suspect.unwrap_or(false) {
-                    return "";
-                }
-                let expected = record
-                    .get("autoInfo")
-                    .and_then(|a| a.get("expectedMinBytes"))
-                    .and_then(|v| v.as_f64());
-                if let Some(expected) = expected {
-                    if expected > stat_size {
-                        return "truncated";
-                    }
-                }
-                let has_auto = record
-                    .get("autoInfo")
-                    .map(|v| !v.is_null())
-                    .unwrap_or(false);
-                return if has_auto {
-                    "suspect"
-                } else {
-                    "invalid-header"
-                };
+        let record_matches = record_mtime.is_some()
+            && record_size.is_some()
+            && suspect.is_some()
+            && record_mtime == Some(stat_mtime)
+            && record_size == Some(stat_size);
+        if record_matches {
+            if !suspect.unwrap_or(false) {
+                return "";
             }
+            let expected = record
+                .get("autoInfo")
+                .and_then(|a| a.get("expectedMinBytes"))
+                .and_then(|v| v.as_f64());
+            if let Some(expected) = expected {
+                if expected > stat_size {
+                    return "truncated";
+                }
+            }
+            let has_auto = record
+                .get("autoInfo")
+                .map(|v| !v.is_null())
+                .unwrap_or(false);
+            return if has_auto {
+                "suspect"
+            } else {
+                "invalid-header"
+            };
         }
     }
     match read_safetensors_info(Path::new(abs)).await {
@@ -225,7 +228,7 @@ pub async fn collect_health(root: &Path, meta: &MetaStore) -> Value {
     let mut checked_models = 0usize;
 
     let mut sorted_candidates: Vec<Candidate> = candidates.into_values().collect();
-    sorted_candidates.sort_by(|a, b| a.abs.to_lowercase().cmp(&b.abs.to_lowercase()));
+    sorted_candidates.sort_by_cached_key(|a| a.abs.to_lowercase());
 
     for candidate in &sorted_candidates {
         let abs_path = Path::new(&candidate.abs);
@@ -439,7 +442,7 @@ pub async fn collect_health(root: &Path, meta: &MetaStore) -> Value {
     })
 }
 
-fn report_array<'a>(report: &'a Value, key: &str) -> Vec<Value> {
+fn report_array(report: &Value, key: &str) -> Vec<Value> {
     report
         .get(key)
         .and_then(|v| v.as_array())
